@@ -1,4 +1,4 @@
-name: iOS build and tests
+name: Build unsigned iPhone IPA
 on:
   workflow_dispatch:
   push:
@@ -8,10 +8,12 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Select an installed Xcode with iOS 26 SDK or later
         shell: bash
         run: |
@@ -30,12 +32,19 @@ jobs:
           fi
           sudo xcode-select --switch "$selected_xcode/Contents/Developer"
           xcodebuild -version
+      - name: Build and package the iPhone app
+        run: bash scripts/build.sh ipa
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/ipa/Camrea-Pro-Max-Ultra-Plus-unsigned.ipa
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
       - name: Build simulator app
         run: bash scripts/build.sh build
       - name: Run unit tests
         run: bash scripts/build.sh test
-      - name: Validate unsigned device build
-        run: bash scripts/build.sh device
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -43,8 +52,3 @@ jobs:
           name: LumaCamera-test-results
           path: build/Tests-*.xcresult
           if-no-files-found: ignore
-      - name: Upload unsigned device build for developer review
-        uses: actions/upload-artifact@v7
-        with:
-          name: LumaCamera-unsigned-app-not-installable
-          path: build/Build/Products/Release-iphoneos/LumaCamera.app

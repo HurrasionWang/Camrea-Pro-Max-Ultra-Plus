@@ -40,11 +40,17 @@ sys.exit("未找到 iOS 26 及以上的 iPhone 模拟器，请先在 Xcode 安�
       -parallel-testing-enabled NO -resultBundlePath "build/Tests-$(date -u +%Y%m%dT%H%M%SZ).xcresult" \
       CODE_SIGNING_ALLOWED=NO test
     ;;
-  device)
+  device|ipa)
     xcodebuild -project LumaCamera.xcodeproj -scheme LumaCamera -configuration Release \
       -destination 'generic/platform=iOS' -derivedDataPath build \
       CODE_SIGNING_ALLOWED=NO build
-    echo '输出是未签名 .app，仅用于构建验证，不能直接安装到 iPhone。'
+    if [ "$build_action" = ipa ]; then
+      python3 scripts/package-unsigned-ipa.py \
+        build/Build/Products/Release-iphoneos/LumaCamera.app \
+        build/ipa/Camrea-Pro-Max-Ultra-Plus-unsigned.ipa
+    else
+      echo '输出是未签名 .app，安装前需要签名。'
+    fi
     ;;
-  *) echo '用法：./scripts/build.sh [build|test|device]' >&2; exit 64 ;;
+  *) echo '用法：./scripts/build.sh [build|test|device|ipa]' >&2; exit 64 ;;
 esac

@@ -1,4 +1,14 @@
-# 用 GitHub Actions 生成签名 IPA
+# 用 GitHub Actions 生成 IPA
+
+## 在 iPhone 上用全能签签名
+
+1. 在仓库的 **Actions → Build unsigned iPhone IPA** 打开最新构建。也可以通过 **Run workflow** 手动构建。
+2. 在运行页面的 **Artifacts** 下载 `Camrea-Pro-Max-Ultra-Plus-unsigned.ipa`，存到 iPhone 的「文件」。
+3. 在全能签导入这个 IPA，选择你自己的有效签名证书和包含这台 iPhone 的描述文件，再签名并安装。
+
+未签名流程无须配置 GitHub Secrets。App 的 Bundle ID 要与描述文件匹配，签名时请使用该描述文件允许的 Bundle ID。
+
+## 在 GitHub Actions 内签名
 
 Camrea Pro Max Ultra Plus 的签名构建在 GitHub 的 `macos-26` 运行器执行。最低系统为 iOS 26.0。
 
