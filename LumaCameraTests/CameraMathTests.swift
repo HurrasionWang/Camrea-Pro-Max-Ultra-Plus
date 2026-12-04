@@ -1,4 +1,6 @@
 import XCTest
+import UIKit
+import ImageIO
 @testable import LumaCamera
 
 final class CameraMathTests: XCTestCase {
@@ -41,5 +43,45 @@ final class CameraMathTests: XCTestCase {
         XCTAssertEqual(CameraMath.shutterLabel(0), "—")
         XCTAssertEqual(CameraMath.durationLabel(65), "01:05")
         XCTAssertEqual(CameraMath.durationLabel(-1), "00:00")
+    }
+}
+
+final class CaptureFormatTests: XCTestCase {
+    func testFourK120HasItsOwnMenuEntry() {
+        let choices: Set<VideoSpec> = [.init(height: 2160, fps: 60), .init(height: 2160, fps: 120)]
+        XCTAssertEqual(choices.count, 2)
+        XCTAssertEqual(VideoSpec(height: 2160, fps: 120).title, "4K · 120 fps")
+    }
+
+    func testPhotoLabelsUseBothDimensions() {
+        XCTAssertEqual(PhotoSize(width: 4032, height: 3024).label, "12 MP")
+        XCTAssertEqual(PhotoSize(width: 8064, height: 6048).label, "48 MP")
+    }
+
+    func testStackAndResizingProduceDecodablePhotos() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let frame = UIGraphicsImageRenderer(size: CGSize(width: 256, height: 192), format: format).jpegData(withCompressionQuality: 0.95) { ctx in
+            UIColor.darkGray.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 256, height: 192))
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 32, y: 64, width: 68, height: 40))
+        }
+        let stack = ExposureStack(seconds: 3)
+        stack.add(frame)
+        XCTAssertEqual(stack.accepted, 1)
+        let fused = try stack.finish()
+        let reduced = try fused.resized(longEdge: 128)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(reduced.data as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(image.width, 128)
+        XCTAssertEqual(image.height, 96)
+    }
+
+    func testEmptyStackDoesNotSaveCorruptJPEG() {
+        let stack = ExposureStack(seconds: 30)
+        stack.add(Data([0, 1, 2]))
+        XCTAssertEqual(stack.accepted, 0)
+        XCTAssertThrowsError(try stack.finish())
     }
 }

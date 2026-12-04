@@ -19,6 +19,6 @@ struct LumaCameraApp: App {
 }
 
 extension Color {
-    static let lumaAccent = Color(red: 0.83, green: 0.97, blue: 0.51)
-    static let lumaBackground = Color(red: 0.035, green: 0.045, blue: 0.045)
+    static let lumaAccent = Color(red: 0.89, green: 0.75, blue: 0.48)
+    static let lumaBackground = Color(red: 0.048, green: 0.045, blue: 0.041)
 }

@@ -6,10 +6,27 @@ enum CaptureMode: String, CaseIterable, Identifiable, Sendable {
     var title: String { self == .photo ? "照片" : "视频" }
 }
 
-enum VideoQuality: String, CaseIterable, Identifiable, Sendable {
-    case hd, ultraHD
-    var id: String { rawValue }
-    var title: String { self == .hd ? "1080p" : "4K（硬件支持时）" }
+struct VideoSpec: Hashable, Identifiable, Sendable {
+    let height: Int
+    let fps: Int
+    var id: Self { self }
+    var title: String { "\(height == 2160 ? "4K" : "\(height)p") · \(fps) fps" }
+}
+
+enum PhotoEncoding: String, CaseIterable, Sendable {
+    case jpeg = "JPEG", heif = "HEIF", raw = "RAW"
+}
+
+struct PhotoSize: Hashable, Identifiable, Sendable {
+    let width: Int32
+    let height: Int32
+    var id: Self { self }
+    var area: Int64 { Int64(width) * Int64(height) }
+    var label: String {
+        let megapixels = Double(area) / 1_000_000
+        if (47...50).contains(megapixels) { return "48 MP" }
+        return "\(Int(megapixels.rounded())) MP"
+    }
 }
 
 enum FlashChoice: String, CaseIterable, Identifiable, Sendable {
@@ -53,7 +70,15 @@ struct CameraCapabilities: Sendable {
     var minEV: Double = -3
     var maxEV: Double = 3
     var maxZoom: Double = 1
-    var formatLabel = "HEIF / JPEG"
+    var formatLabel = "拍摄规格"
+    var videoOptions: [VideoSpec] = []
+    var videoSpec = VideoSpec(height: 1080, fps: 30)
+    var codecs: [String] = []
+    var codec = ""
+    var encodings: [PhotoEncoding] = []
+    var encoding: PhotoEncoding = .jpeg
+    var sizes: [PhotoSize] = []
+    var size: PhotoSize?
 }
 
 struct CameraMetering: Sendable {

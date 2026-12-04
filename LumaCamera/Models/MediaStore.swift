@@ -30,7 +30,7 @@ actor MediaStore {
             loaded = true
         }
         let urls = try FileManager.default.contentsOfDirectory(at: Self.directory, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])
-        let media = urls.filter { ["heic", "jpg", "mov"].contains($0.pathExtension.lowercased()) }
+        let media = urls.filter { ["heic", "jpg", "dng", "mov"].contains($0.pathExtension.lowercased()) }
         let names = Set(media.map(\.lastPathComponent))
         index = index.filter { names.contains($0.key) }
         for url in media where index[url.lastPathComponent] == nil {

@@ -6,6 +6,8 @@ enum CameraEvent: @unchecked Sendable {
     case device(AVCaptureDevice, CameraCapabilities)
     case metering(CameraMetering)
     case photo(Result<CapturedPhoto, Error>)
+    case stackProgress(Int)
+    case stackCancelled
     case recordingStarted(Date)
     case movie(Result<URL, Error>)
     case interrupted(String?)
@@ -32,7 +34,13 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     private var stopRequested = false
     private var captureAngle: CGFloat = 90
     private var mode: CaptureMode = .photo
-    private var quality: VideoQuality = .hd
+    private var spec = VideoSpec(height: 1080, fps: 30)
+    private var codec = AVVideoCodecType.hevc
+    private var codecFormats: [AVVideoCodecType: AVCaptureDevice.Format] = [:]
+    private var encoding = PhotoEncoding.jpeg
+    private var selectedSize: PhotoSize?
+    private var stack: ExposureStack?
+    private var previousAutoExposureLimit: CMTime?
     private var stabilize = true
     private var mirrorSelfies = false
     private var audioAllowed = false
@@ -64,6 +72,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     func suspend() {
         queue.async { [self] in
             wantsActive = false
+            cancelStackIfNeeded()
             if recordingBusy {
                 stopRequested = true
                 if movieOutput.isRecording { movieOutput.stopRecording() }
@@ -74,11 +83,10 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    func changeMode(_ nextMode: CaptureMode, audioAllowed: Bool, quality: VideoQuality, stabilize: Bool) {
+    func changeMode(_ nextMode: CaptureMode, audioAllowed: Bool, stabilize: Bool) {
         queue.async { [self] in
             guard configured, !recordingBusy, photoProcessors.isEmpty else { return }
             self.audioAllowed = audioAllowed
-            self.quality = quality
             self.stabilize = stabilize
             do {
                 try configureMode(nextMode)
@@ -138,7 +146,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             }
             session.commitConfiguration()
             configurePhotoDimensions()
-            configureFrameRate()
+            if mode == .video { try configureVideo() }
             resetDeviceControls()
             configureConnections()
             publishCapabilities()
@@ -150,13 +158,13 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             guard videoInput?.device.uniqueID == deviceID else { return }
             captureAngle = angle
             // Movie orientation is fixed at recording start; changing its connection mid-file is unsafe.
-            if !recordingBusy { configureConnections() }
+            if !recordingBusy, stack == nil { configureConnections() }
         }
     }
 
     func setZoom(_ value: Double) {
         withDevice { device in
-            let upper = min(Double(device.activeFormat.videoMaxZoomFactor), 8)
+            let upper = Double(device.maxAvailableVideoZoomFactor)
             device.videoZoomFactor = CGFloat(CameraMath.clamp(value, lower: 1, upper: upper))
         }
     }
@@ -236,30 +244,106 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    func takePhoto(flash: FlashChoice) {
+    func selectPhoto(_ encoding: PhotoEncoding, size: PhotoSize?) {
+        queue.async { [self] in
+            guard mode == .photo, stack == nil, photoProcessors.isEmpty else { publishCapabilities(); return }
+            if photoEncodings.contains(encoding) { self.encoding = encoding }
+            if let size, outputSizes.contains(size) { selectedSize = size }
+            if selectedSize.map(outputSizes.contains) != true { selectedSize = photoSizes.first }
+            publishCapabilities()
+        }
+    }
+
+    func takePhoto(flash: FlashChoice, seconds: Int) {
         queue.async { [self] in
             guard session.isRunning, mode == .photo, !recordingBusy else {
                 event(.photo(.failure(CaptureFailure.notRunning))); return
             }
-            guard photoProcessors.isEmpty else { event(.photo(.failure(CaptureFailure.busy))); return }
+            guard photoProcessors.isEmpty, stack == nil else {
+                event(.photo(.failure(CaptureFailure.busy))); return
+            }
             configureConnections()
-            let useHEVC = photoOutput.availablePhotoCodecTypes.contains(.hevc)
-            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: useHEVC ? AVVideoCodecType.hevc : .jpeg])
-            settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
-            settings.photoQualityPrioritization = .balanced
-            let desired: AVCaptureDevice.FlashMode = flash == .off ? .off : flash == .on ? .on : .auto
-            if photoOutput.supportedFlashModes.contains(desired) { settings.flashMode = desired }
-            let identifier = settings.uniqueID
-            let processor = PhotoProcessor(fileExtension: useHEVC ? "heic" : "jpg") { [weak self] result in
-                guard let self else { return }
-                self.queue.async {
-                    self.photoProcessors.removeValue(forKey: identifier)
-                    self.event(.photo(result))
+            if seconds > 0 {
+                stack = ExposureStack(seconds: min(30, seconds))
+                if let device = videoInput?.device, device.exposureMode == .continuousAutoExposure,
+                   (try? device.lockForConfiguration()) != nil {
+                    previousAutoExposureLimit = device.activeMaxExposureDuration
+                    let limits = shutterLimits(device)
+                    device.activeMaxExposureDuration = CMTime(seconds: CameraMath.clamp(1.0 / 30, lower: limits.lowerBound, upper: limits.upperBound), preferredTimescale: 1_000_000)
+                    device.unlockForConfiguration()
                 }
             }
-            photoProcessors[identifier] = processor
-            photoOutput.capturePhoto(with: settings, delegate: processor)
+            captureFrame(flash: flash, series: stack)
         }
+    }
+
+    private func captureFrame(flash: FlashChoice, series: ExposureStack?) {
+        let type = series == nil ? encoding : .jpeg
+        let settings: AVCapturePhotoSettings
+        if type == .raw {
+            guard let rawPixel else { event(.photo(.failure(CaptureFailure.cannotConfigure))); return }
+            settings = AVCapturePhotoSettings(rawPixelFormatType: rawPixel)
+            settings.photoQualityPrioritization = AVCapturePhotoOutput.isAppleProRAWPixelFormat(rawPixel) ? .balanced : .speed
+        } else {
+            settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: type == .heif ? AVVideoCodecType.hevc : .jpeg])
+            settings.photoQualityPrioritization = series == nil ? .quality : .speed
+        }
+        let desiredSize = series == nil ? selectedSize : photoSizes.first
+        let sensorSize = desiredSize.flatMap { selected in photoSizes.first { $0.area >= selected.area } }
+        let resizeEdge: Int? = series == nil && type != .raw && desiredSize != sensorSize
+            ? desiredSize.map { Int(max($0.width, $0.height)) } : nil
+        if let size = sensorSize, !nativeBayer(type) {
+            settings.maxPhotoDimensions = CMVideoDimensions(width: size.width, height: size.height)
+        }
+        let desired: AVCaptureDevice.FlashMode = series != nil || type == .raw || flash == .off ? .off : flash == .on ? .on : .auto
+        if photoOutput.supportedFlashModes.contains(desired) { settings.flashMode = desired }
+        let id = settings.uniqueID
+        let ext = type == .raw ? "dng" : type == .heif ? "heic" : "jpg"
+        let isStackFrame = series != nil
+        let processor = PhotoProcessor(fileExtension: ext) { [weak self, weak series] result in
+            guard let self else { return }
+            self.queue.async {
+                self.photoProcessors.removeValue(forKey: id)
+                if !isStackFrame {
+                    if let resizeEdge {
+                        self.event(.photo(result.flatMap { photo in Result { try photo.resized(longEdge: resizeEdge) } }))
+                    } else { self.event(.photo(result)) }
+                    return
+                }
+                guard let series, self.stack === series else { return }
+                if case .success(let frame) = result {
+                    autoreleasepool { series.add(frame.data) }
+                    self.event(.stackProgress(series.accepted))
+                }
+                if ProcessInfo.processInfo.systemUptime >= series.deadline || (try? result.get()) == nil {
+                    self.clearStack()
+                    self.event(.photo(Result { try series.finish() }))
+                } else {
+                    self.captureFrame(flash: .off, series: series)
+                }
+            }
+        }
+        photoProcessors[id] = processor
+        photoOutput.capturePhoto(with: settings, delegate: processor)
+    }
+
+    private func clearStack() {
+        stack = nil
+        if let limit = previousAutoExposureLimit, let device = videoInput?.device,
+           (try? device.lockForConfiguration()) != nil {
+            device.activeMaxExposureDuration = limit
+            device.unlockForConfiguration()
+        }
+        previousAutoExposureLimit = nil
+        configureConnections()
+    }
+
+    func cancelStack() { queue.async { [self] in cancelStackIfNeeded() } }
+
+    private func cancelStackIfNeeded() {
+        guard stack != nil else { return }
+        clearStack()
+        event(.stackCancelled)
     }
 
     func startRecording() {
@@ -270,9 +354,13 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             recordingBusy = true
             stopRequested = false
             configureConnections()
-            if let connection = movieOutput.connection(with: .video), movieOutput.availableVideoCodecTypes.contains(.hevc) {
-                movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: connection)
+            guard let connection = movieOutput.connection(with: .video),
+                  movieOutput.availableVideoCodecTypes.contains(codec) else {
+                recordingBusy = false
+                event(.movie(.failure(CaptureFailure.cannotConfigure)))
+                return
             }
+            movieOutput.setOutputSettings([AVVideoCodecKey: codec], for: connection)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
             movieOutput.startRecording(to: url, recordingDelegate: self)
         }
@@ -318,12 +406,20 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             if session.outputs.contains(movieOutput) { session.removeOutput(movieOutput) }
             if let audioInput { session.removeInput(audioInput); self.audioInput = nil }
             session.sessionPreset = .photo
+            if !session.outputs.contains(photoOutput) {
+                guard session.canAddOutput(photoOutput) else {
+                    session.commitConfiguration()
+                    throw CaptureFailure.cannotConfigure
+                }
+                session.addOutput(photoOutput)
+            }
         } else {
-            let requested: AVCaptureSession.Preset = quality == .ultraHD ? .hd4K3840x2160 : .hd1920x1080
-            session.sessionPreset = session.canSetSessionPreset(requested) ? requested : .high
+            if session.outputs.contains(photoOutput) { session.removeOutput(photoOutput) }
+            if session.canSetSessionPreset(.high) { session.sessionPreset = .high }
             if !session.outputs.contains(movieOutput) {
                 guard session.canAddOutput(movieOutput) else {
                     session.sessionPreset = .photo
+                    if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
                     session.commitConfiguration()
                     throw CaptureFailure.cannotConfigure
                 }
@@ -341,30 +437,8 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         mode = next
         session.commitConfiguration()
         configurePhotoDimensions()
-        configureFrameRate()
+        if next == .video { try configureVideo() }
         configureConnections()
-    }
-
-    private func configurePhotoDimensions() {
-        guard let device = videoInput?.device else { return }
-        let choices = device.activeFormat.supportedMaxPhotoDimensions.sorted {
-            Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height)
-        }
-        // Prefer up to 24 MP for a responsive daily camera; never advertise unsupported resolution.
-        if let dimensions = choices.last(where: { Int64($0.width) * Int64($0.height) <= 24_500_000 }) ?? choices.first {
-            photoOutput.maxPhotoDimensions = dimensions
-        }
-    }
-
-    private func configureFrameRate() {
-        guard mode == .video, let device = videoInput?.device,
-              device.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 }) else { return }
-        do {
-            try device.lockForConfiguration()
-            defer { device.unlockForConfiguration() }
-            device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 30)
-            device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 30)
-        } catch { event(.controlFailed(error.localizedDescription)) }
     }
 
     private func configureConnections() {
@@ -425,22 +499,25 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         result.maxShutter = limits.upperBound
         result.minEV = max(-3, Double(device.minExposureTargetBias))
         result.maxEV = min(3, Double(device.maxExposureTargetBias))
-        result.maxZoom = min(8, Double(device.activeFormat.videoMaxZoomFactor))
+        result.maxZoom = Double(device.maxAvailableVideoZoomFactor)
         result.hasAudio = audioInput != nil
         let connection = movieOutput.connection(with: .video)
         result.canStabilizeVideo = connection?.isVideoStabilizationSupported == true && device.activeFormat.isVideoStabilizationModeSupported(.standard)
         result.isVideoStabilized = connection?.activeVideoStabilizationMode != .off && connection != nil
         if mode == .photo {
-            let dimensions = photoOutput.maxPhotoDimensions
-            let megapixels = Double(dimensions.width) * Double(dimensions.height) / 1_000_000
-            let codec = photoOutput.availablePhotoCodecTypes.contains(.hevc) ? "HEIF" : "JPEG"
-            result.formatLabel = "\(codec) · \(Int(megapixels.rounded())) MP"
+            result.encodings = photoEncodings
+            result.encoding = encoding
+            result.sizes = nativeBayer(encoding) ? [] : outputSizes
+            result.size = selectedSize
+            let rawLabel = rawPixel.map { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) } == true ? "ProRAW" : "RAW"
+            let name = encoding == .raw ? rawLabel : encoding.rawValue
+            result.formatLabel = "\(name) · \(nativeBayer(encoding) ? "原生" : selectedSize?.label ?? "自动")"
         } else {
-            let dimensions = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-            let label = dimensions.width >= 3840 ? "4K" : dimensions.width >= 1920 ? "1080p" : "\(dimensions.height)p"
-            let seconds = CMTimeGetSeconds(device.activeVideoMinFrameDuration)
-            let fps = seconds > 0 && seconds.isFinite ? Int((1 / seconds).rounded()) : 30
-            result.formatLabel = "\(label) · \(fps) fps"
+            result.videoOptions = specs(for: device)
+            result.videoSpec = spec
+            result.codecs = Self.codecNames.filter { codecFormats[$0.0] != nil }.map { $0.1 }
+            result.codec = Self.codecNames.first { $0.0 == codec }?.1 ?? codec.rawValue
+            result.formatLabel = "\(spec.title) · \(result.codec)"
         }
         event(.device(device, result))
         publishMetering()
@@ -457,6 +534,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         observations.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in
             guard let self else { return }
             self.queue.async {
+                self.cancelStackIfNeeded()
                 self.event(.interrupted("相机暂时被系统或其他 App 占用，恢复后可继续拍摄。"))
                 if self.recordingBusy {
                     self.stopRequested = true
@@ -476,6 +554,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             guard let self else { return }
             let error = note.userInfo?[AVCaptureSessionErrorKey] as? AVError
             self.queue.async {
+                self.cancelStackIfNeeded()
                 if error?.code == .mediaServicesWereReset, self.wantsActive {
                     if !self.session.isRunning { self.session.startRunning() }
                     self.event(.running(self.session.isRunning))
@@ -508,6 +587,137 @@ extension CameraEngine: AVCaptureFileOutputRecordingDelegate {
                 event(.movie(.failure(error ?? CaptureFailure.noPhotoData)))
             }
             if !wantsActive, session.isRunning { session.stopRunning(); event(.running(false)) }
+        }
+    }
+}
+
+private extension CameraEngine {
+    var rawPixel: OSType? {
+        let formats = photoOutput.availableRawPhotoPixelFormatTypes
+        return formats.first(where: AVCapturePhotoOutput.isAppleProRAWPixelFormat)
+            ?? formats.first(where: AVCapturePhotoOutput.isBayerRAWPixelFormat)
+    }
+
+    func nativeBayer(_ type: PhotoEncoding) -> Bool {
+        type == .raw && rawPixel.map(AVCapturePhotoOutput.isBayerRAWPixelFormat) == true
+    }
+
+    var photoEncodings: [PhotoEncoding] {
+        var options: [PhotoEncoding] = [.jpeg]
+        if photoOutput.availablePhotoCodecTypes.contains(.hevc) { options.append(.heif) }
+        if rawPixel != nil { options.append(.raw) }
+        return options
+    }
+
+    var photoSizes: [PhotoSize] {
+        guard let device = videoInput?.device else { return [] }
+        // 24 MP requires deferred PhotoKit delivery; here we save an immediate local original.
+        return device.activeFormat.supportedMaxPhotoDimensions.map { PhotoSize(width: $0.width, height: $0.height) }
+            .filter { !(23_000_000...25_000_000).contains($0.area) }.sorted { $0.area < $1.area }
+    }
+
+    var outputSizes: [PhotoSize] {
+        let native = photoSizes
+        guard encoding != .raw, let base = native.first, base.width >= 2048 else { return native }
+        let smaller = PhotoSize(width: base.width / 2, height: base.height / 2)
+        return [smaller] + native
+    }
+
+    func configurePhotoDimensions() {
+        guard mode == .photo, let largest = photoSizes.last else { return }
+        if photoOutput.isAppleProRAWSupported { photoOutput.isAppleProRAWEnabled = true }
+        photoOutput.maxPhotoDimensions = CMVideoDimensions(width: largest.width, height: largest.height)
+        if !photoEncodings.contains(encoding) { encoding = .jpeg }
+        if selectedSize.map(outputSizes.contains) != true { selectedSize = photoSizes.first }
+    }
+
+    static let codecNames: [(AVVideoCodecType, String)] = [
+        (.hevc, "HEVC"), (.h264, "H.264"), (.proRes422, "ProRes 422"),
+        (.proRes422HQ, "ProRes HQ"), (.proRes422LT, "ProRes LT"), (.proRes422Proxy, "ProRes Proxy")
+    ]
+
+    func movieFormats(_ device: AVCaptureDevice) -> [AVCaptureDevice.Format] {
+        device.formats.filter { !$0.unsupportedCaptureOutputClasses.contains { $0 == AVCaptureMovieFileOutput.self } }
+    }
+
+    func supports(_ rate: Int, format: AVCaptureDevice.Format) -> Bool {
+        format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(rate) && $0.maxFrameRate >= Double(rate) }
+    }
+
+    func specs(for device: AVCaptureDevice) -> [VideoSpec] {
+        var options = Set<VideoSpec>()
+        for format in movieFormats(device) {
+            let d = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            guard [720, 1080, 2160].contains(Int(d.height)), d.width * 9 == d.height * 16 else { continue }
+            for rate in [24, 30, 60, 120] where supports(rate, format: format) {
+                options.insert(VideoSpec(height: Int(d.height), fps: rate))
+            }
+        }
+        return options.sorted { ($0.height, $0.fps) < ($1.height, $1.fps) }
+    }
+
+    func configureVideo() throws {
+        guard let device = videoInput?.device else { throw CaptureFailure.noCamera }
+        let choices = specs(for: device)
+        if !choices.contains(spec) {
+            guard let fallback = choices.first(where: { $0.height == 1080 && $0.fps == 30 }) ?? choices.first else {
+                throw CaptureFailure.cannotConfigure
+            }
+            spec = fallback
+        }
+        // Probe each matching pixel layout. ProRes may appear only on a 4:2:2 format.
+        var seen = Set<FourCharCode>()
+        var options: [AVVideoCodecType: AVCaptureDevice.Format] = [:]
+        for format in movieFormats(device) {
+            let description = format.formatDescription
+            let d = CMVideoFormatDescriptionGetDimensions(description)
+            guard Int(d.height) == spec.height, d.width * 9 == d.height * 16, supports(spec.fps, format: format),
+                  seen.insert(CMFormatDescriptionGetMediaSubType(description)).inserted else { continue }
+            try apply(format, rate: spec.fps, to: device)
+            for candidate in movieOutput.availableVideoCodecTypes where options[candidate] == nil {
+                options[candidate] = format
+            }
+        }
+        guard let available = Self.codecNames.map({ $0.0 }).first(where: { options[$0] != nil }) else {
+            throw CaptureFailure.cannotConfigure
+        }
+        if options[codec] == nil { codec = available }
+        guard let selected = options[codec] else { throw CaptureFailure.cannotConfigure }
+        try apply(selected, rate: spec.fps, to: device)
+        codecFormats = options
+    }
+
+    func apply(_ format: AVCaptureDevice.Format, rate: Int, to device: AVCaptureDevice) throws {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        try device.lockForConfiguration()
+        defer { device.unlockForConfiguration() }
+        if device.activeFormat !== format { device.activeFormat = format }
+        if device.isAutoVideoFrameRateEnabled { device.isAutoVideoFrameRateEnabled = false }
+        let duration = CMTime(value: 1, timescale: CMTimeScale(rate))
+        device.activeVideoMinFrameDuration = duration
+        device.activeVideoMaxFrameDuration = duration
+    }
+}
+
+extension CameraEngine {
+    func selectVideo(_ requested: VideoSpec, codec name: String) {
+        queue.async { [self] in
+            guard mode == .video, !recordingBusy else { publishCapabilities(); return }
+            do {
+                let selected = Self.codecNames.first { $0.1 == name }?.0 ?? .hevc
+                if requested == spec, let format = codecFormats[selected], let device = videoInput?.device {
+                    try apply(format, rate: spec.fps, to: device)
+                    codec = selected
+                } else {
+                    spec = requested
+                    codec = selected
+                    try configureVideo()
+                }
+                resetDeviceControls()
+                configureConnections()
+                publishCapabilities()
+            } catch { event(.configurationFailed(error.localizedDescription)) }
         }
     }
 }

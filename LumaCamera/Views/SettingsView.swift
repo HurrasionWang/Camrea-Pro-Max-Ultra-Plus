@@ -15,9 +15,6 @@ struct SettingsView: View {
                     Button("恢复自动曝光、白平衡与对焦") { model.resetControls() }
                 }
                 Section {
-                    Picker("分辨率偏好", selection: $model.videoQuality) {
-                        ForEach(VideoQuality.allCases) { quality in Text(quality.title).tag(quality) }
-                    }
                     Toggle("视频防抖", isOn: $model.videoStabilization)
                     if model.mode == .video {
                         LabeledContent("当前实际规格", value: model.capabilities.formatLabel)
@@ -25,7 +22,7 @@ struct SettingsView: View {
                         LabeledContent("防抖能力", value: model.capabilities.canStabilizeVideo ? "支持" : "当前配置不支持")
                     }
                 } header: { Text("录像") } footer: {
-                    Text("按当前镜头能力选择分辨率，优先 30 fps。视频防抖仅在硬件支持时启用，可能裁切画面。慢快门会增加运动模糊，拍照时需保持稳定。")
+                    Text("轻点取景器右上角的规格按钮，可选当前镜头可用的编码、分辨率与帧率。ProRes 文件较大。")
                 }
                 Section {
                     Toggle("拍摄后自动保存到系统照片", isOn: $model.autoSaveToPhotos)
@@ -42,9 +39,9 @@ struct SettingsView: View {
                 Section("关于") {
                     LabeledContent("App 名称", value: AppIdentity.name)
                     LabeledContent("开发者", value: AppIdentity.developer)
-                    LabeledContent("版本", value: "0.1.0")
+                    LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                     LabeledContent("系统要求", value: "iOS 26.0 及以上")
-                    Text("拍摄界面保持竖屏，保存方向根据持机姿态调整。首版提供原生拍照与录像、专业曝光及白平衡调节。")
+                    Text("拍摄界面保持竖屏，保存方向根据持机姿态调整。长曝光以多张短曝光对齐合成 JPEG，最长边 3072 像素。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -54,7 +51,6 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .onChange(of: model.mirrorSelfies) { _, _ in model.applyPreferences() }
             .onChange(of: model.videoStabilization) { _, _ in model.applyPreferences() }
-            .onChange(of: model.videoQuality) { _, _ in model.applyPreferences() }
         }
         .presentationDragIndicator(.visible)
         .alert(item: $model.alert) { alert in Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("知道了"))) }

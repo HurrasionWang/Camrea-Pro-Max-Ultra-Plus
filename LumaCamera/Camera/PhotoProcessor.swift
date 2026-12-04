@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import ImageIO
 
 struct CapturedPhoto: Sendable {
     let data: Data
@@ -42,5 +43,27 @@ enum CaptureFailure: LocalizedError {
         case .notRunning: "相机尚未就绪，请稍后重试。"
         case .busy: "相机正在处理上一项操作，请稍后重试。"
         }
+    }
+}
+
+extension CapturedPhoto {
+    /// Keeps EXIF capture metadata while writing a smaller processed photo. DNG never enters this path.
+    func resized(longEdge: Int) throws -> CapturedPhoto {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source) else { throw CaptureFailure.noPhotoData }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: longEdge]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { throw CaptureFailure.noPhotoData }
+        let encoded = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(encoded, type, 1, nil) else { throw CaptureFailure.noPhotoData }
+        let original = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        var metadata: [CFString: Any] = [kCGImagePropertyOrientation: 1, kCGImageDestinationLossyCompressionQuality: 0.95]
+        var exif = original?[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        exif[kCGImagePropertyExifPixelXDimension] = image.width
+        exif[kCGImagePropertyExifPixelYDimension] = image.height
+        metadata[kCGImagePropertyExifDictionary] = exif
+        CGImageDestinationAddImage(destination, image, metadata as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw CaptureFailure.noPhotoData }
+        return CapturedPhoto(data: encoded as Data, fileExtension: fileExtension)
     }
 }

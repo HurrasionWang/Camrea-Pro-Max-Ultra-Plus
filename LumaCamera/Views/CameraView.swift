@@ -22,17 +22,14 @@ struct CameraView: View {
                 if model.showPro { ProControlsView(model: model) }
                 modeSelector
                 captureControls
-                Text(model.showPro ? "让每一束光，都恰到好处。" : "轻点对焦 · 长按锁定 · 双指缩放")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.4))
-                    .padding(.bottom, compact ? 0 : 5)
+
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .frame(maxWidth: 600)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color.lumaBackground.ignoresSafeArea())
+        .background(LinearGradient(colors: [Color(red: 0.12, green: 0.11, blue: 0.09), Color.lumaBackground, .black], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
         .task { await model.activate() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.activate() } }
@@ -64,16 +61,18 @@ struct CameraView: View {
         HStack(alignment: .center) {
             HStack(spacing: 9) {
                 Image(systemName: "camera.aperture")
-                    .font(.system(size: 26, weight: .light)).foregroundStyle(Color.lumaAccent)
+                    .font(.system(size: 25, weight: .light)).foregroundStyle(Color.lumaAccent)
+                    .frame(width: 41, height: 41)
+                    .overlay { Circle().strokeBorder(Color.lumaAccent.opacity(0.38), lineWidth: 0.75) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(AppIdentity.name)
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .font(.system(size: 18, weight: .medium, design: .serif))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: 220, alignment: .leading)
-                    Text(AppIdentity.developer)
+                    Text(AppIdentity.developer.uppercased()).tracking(1.5)
                         .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.lumaAccent.opacity(0.85))
                 }
             }
             Spacer()
@@ -95,7 +94,7 @@ struct CameraView: View {
                 Image(systemName: model.flash.symbol).frame(width: 44, height: 36)
                     .foregroundStyle(model.flash == .off ? .white.opacity(0.65) : Color.lumaAccent)
             }
-            .disabled(model.controlsLocked || model.mode == .video || !model.capabilities.hasFlash)
+            .disabled(model.controlsLocked || model.mode == .video || !model.capabilities.hasFlash || model.longSeconds > 0 || model.capabilities.encoding == .raw)
             .accessibilityLabel("闪光灯，\(model.flash.title)")
 
             Menu {
@@ -153,9 +152,7 @@ struct CameraView: View {
                         .padding(9).background(.black.opacity(0.35), in: Capsule())
                     }
                     Spacer()
-                    Text(model.capabilities.formatLabel)
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .padding(9).background(.black.opacity(0.35), in: Capsule())
+                    CaptureFormatMenu(model: model)
                 }
                 Spacer()
                 if model.focusLocked {
@@ -165,6 +162,18 @@ struct CameraView: View {
                 }
                 if model.mode == .video, !model.capabilities.hasAudio {
                     Label("无声录像", systemImage: "mic.slash").font(.system(size: 11)).padding(6).background(.black.opacity(0.5), in: Capsule())
+                }
+                if let start = model.stackStarted {
+                    TimelineView(.periodic(from: start, by: 0.2)) { clock in
+                        let elapsed = max(0, clock.date.timeIntervalSince(start))
+                        VStack(spacing: 6) {
+                            Text("保持稳定 · 剩余 \(max(0, model.longSeconds - Int(elapsed))) 秒")
+                            ProgressView(value: min(1, elapsed / Double(max(1, model.longSeconds))))
+                            Text("已选 \(model.stackFrames) 帧 · 点快门取消")
+                        }
+                        .font(.caption.monospacedDigit()).padding(12).frame(maxWidth: 220)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+                    }
                 }
                 lensSelector
             }.padding(14)
@@ -207,10 +216,17 @@ struct CameraView: View {
                         .foregroundStyle(lens.id == model.capabilities.deviceID ? Color.lumaAccent : .white)
                 }.disabled(model.controlsLocked)
             }
-            if model.metering.zoom > 1.05 {
-                Text(String(format: "%.1f×", model.metering.zoom))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Color.lumaAccent).padding(.horizontal, 8)
-                    .accessibilityLabel("当前镜头数字变焦 " + String(format: "%.1f", model.metering.zoom) + " 倍")
+            if model.capabilities.maxZoom > 1.01 {
+                Menu {
+                    ForEach([1.0, 1.5, 2, 3, 5, 8, 10, 15, 25].filter { $0 <= model.capabilities.maxZoom }, id: \.self) { factor in
+                        Button(String(format: "%g×", factor)) { model.setZoom(factor) }
+                    }
+                } label: {
+                    Text(String(format: "%.1f×", model.metering.zoom))
+                        .monospacedDigit().font(.caption.bold()).foregroundStyle(Color.lumaAccent)
+                        .padding(.horizontal, 8).frame(minHeight: 34)
+                }.disabled(model.isCapturing || model.isSwitching || model.countdown != nil)
+                .accessibilityLabel("镜头内变焦")
             }
         }
         .padding(4).background(.black.opacity(0.5), in: Capsule())
@@ -249,19 +265,25 @@ struct CameraView: View {
             Button { model.shutter() } label: {
                 ZStack {
                     Circle().stroke(model.mode == .video ? .white.opacity(0.6) : Color.lumaAccent, lineWidth: 2)
-                    if model.isCapturing || model.isRecordingTransition {
+                    if model.stackStarted != nil {
+                        Image(systemName: "xmark").foregroundStyle(Color.lumaAccent)
+                    } else if model.isCapturing || model.isRecordingTransition {
                         ProgressView().tint(.white)
                     } else if model.isRecording {
                         RoundedRectangle(cornerRadius: 5).fill(.red).frame(width: 28, height: 28)
                     } else {
-                        Circle().fill(model.mode == .video ? .red : Color.lumaAccent).padding(7)
+                        if model.mode == .video {
+                            Circle().fill(.red).padding(7)
+                        } else {
+                            Circle().fill(LinearGradient(colors: [Color(red: 1, green: 0.93, blue: 0.75), Color.lumaAccent, Color(red: 0.61, green: 0.45, blue: 0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)).padding(7)
+                        }
                     }
                 }.frame(width: 76, height: 76)
             }
             .buttonStyle(.plain)
-            .disabled(!model.canCapture && model.countdown == nil)
+            .disabled(!model.canCapture && model.countdown == nil && model.stackStarted == nil)
             .opacity(model.isRunning ? 1 : 0.4)
-            .accessibilityLabel(model.countdown != nil ? "取消定时拍摄" : model.mode == .photo ? "拍照" : model.isRecording ? "停止录像" : "开始录像")
+            .accessibilityLabel(model.stackStarted != nil ? "取消长曝光" : model.countdown != nil ? "取消定时拍摄" : model.mode == .photo ? "拍照" : model.isRecording ? "停止录像" : "开始录像")
             Spacer()
             Button { model.flipCamera() } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera")

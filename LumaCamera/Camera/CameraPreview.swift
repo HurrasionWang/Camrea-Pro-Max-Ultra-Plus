@@ -56,7 +56,7 @@ final class PreviewView: UIView {
         addGestureRecognizer(tap)
         addGestureRecognizer(hold)
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
-        focusBox.layer.borderColor = UIColor(red: 0.83, green: 0.97, blue: 0.51, alpha: 1).cgColor
+        focusBox.layer.borderColor = UIColor(red: 0.89, green: 0.75, blue: 0.48, alpha: 1).cgColor
         focusBox.layer.borderWidth = 1.5
         focusBox.layer.cornerRadius = 10
         focusBox.frame.size = CGSize(width: 66, height: 66)

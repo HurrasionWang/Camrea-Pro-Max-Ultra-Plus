@@ -47,8 +47,21 @@ final class CameraModel: ObservableObject {
     @Published var videoStabilization = UserDefaults.standard.object(forKey: "videoStabilization") as? Bool ?? true {
         didSet { UserDefaults.standard.set(videoStabilization, forKey: "videoStabilization") }
     }
-    @Published var videoQuality = VideoQuality(rawValue: UserDefaults.standard.string(forKey: "videoQuality") ?? "") ?? .hd {
-        didSet { UserDefaults.standard.set(videoQuality.rawValue, forKey: "videoQuality") }
+    @Published var longSeconds = 0
+    @Published private(set) var stackStarted: Date?
+    @Published private(set) var stackFrames = 0
+
+    func chooseVideo(_ spec: VideoSpec, codec: String? = nil) {
+        guard !controlsLocked else { return }
+        isSwitching = true
+        clearManualState()
+        engine.selectVideo(spec, codec: codec ?? capabilities.codec)
+    }
+
+    func choosePhoto(_ encoding: PhotoEncoding, size: PhotoSize?) {
+        guard !controlsLocked else { return }
+        isSwitching = true
+        engine.selectPhoto(encoding, size: size)
     }
 
     private let store = MediaStore()
@@ -88,7 +101,7 @@ final class CameraModel: ObservableObject {
         engine.setPreferences(mirrorSelfies: mirrorSelfies, stabilize: videoStabilization)
         if mode == .video {
             microphoneAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-            engine.changeMode(.video, audioAllowed: microphoneAllowed, quality: videoQuality, stabilize: videoStabilization)
+            engine.changeMode(.video, audioAllowed: microphoneAllowed, stabilize: videoStabilization)
             clearManualState()
         }
         engine.activate()
@@ -125,7 +138,7 @@ final class CameraModel: ObservableObject {
             guard inForeground else { isSwitching = false; return }
             mode = next
             clearManualState()
-            engine.changeMode(next, audioAllowed: microphoneAllowed, quality: videoQuality, stabilize: videoStabilization)
+            engine.changeMode(next, audioAllowed: microphoneAllowed, stabilize: videoStabilization)
         }
     }
 
@@ -149,11 +162,12 @@ final class CameraModel: ObservableObject {
         if mode == .video {
             isSwitching = true
             clearManualState()
-            engine.changeMode(.video, audioAllowed: microphoneAllowed, quality: videoQuality, stabilize: videoStabilization)
+            engine.changeMode(.video, audioAllowed: microphoneAllowed, stabilize: videoStabilization)
         }
     }
 
     func shutter() {
+        if stackStarted != nil { engine.cancelStack(); return }
         if countdown != nil { cancelCountdown(); return }
         guard canCapture else { return }
         if mode == .video {
@@ -186,7 +200,11 @@ final class CameraModel: ObservableObject {
         showCaptureFlash = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task { try? await Task.sleep(for: .milliseconds(100)); showCaptureFlash = false }
-        engine.takePhoto(flash: flash)
+        if longSeconds > 0 {
+            stackStarted = Date()
+            stackFrames = 0
+        }
+        engine.takePhoto(flash: flash, seconds: longSeconds)
     }
 
     func setZoom(_ zoom: Double) { engine.setZoom(zoom) }
@@ -304,7 +322,12 @@ final class CameraModel: ObservableObject {
             activeDevice = device
             isSwitching = false
         case .metering(let values): metering = values
+        case .stackProgress(let frames): stackFrames = frames
+        case .stackCancelled:
+            stackStarted = nil
+            isCapturing = false
         case .photo(let result):
+            stackStarted = nil
             Task {
                 switch result {
                 case .success(let photo):
