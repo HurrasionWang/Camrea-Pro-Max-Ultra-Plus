@@ -22,7 +22,9 @@ def package(app: Path, output: Path) -> None:
         sys.exit("未找到可执行的 App 主程序。")
     if (app / "embedded.mobileprovision").exists() or (app / "_CodeSignature").exists():
         sys.exit("App 包含现有签名资料，请重新构建未签名版本。")
-    subprocess.run(["xcrun", "lipo", "-verify_arch", "arm64", str(executable)], check=True)
+    architectures = subprocess.check_output(["xcrun", "lipo", "-archs", str(executable)], text=True).split()
+    if "arm64" not in architectures:
+        sys.exit("App 主程序缺少 iPhone 所需的 arm64 架构。")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     prefix = Path("Payload") / app.name
