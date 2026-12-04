@@ -78,6 +78,31 @@ final class CaptureFormatTests: XCTestCase {
         XCTAssertEqual(image.height, 96)
     }
 
+    func testStackAcceptsTranslatedDetailAndRejectsAFlatFrame() {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 512, height: 384), format: format)
+        func frame(offset: CGFloat, flat: Bool = false) -> Data {
+            renderer.jpegData(withCompressionQuality: 0.98) { ctx in
+                UIColor.darkGray.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 512, height: 384))
+                guard !flat else { return }
+                ctx.cgContext.translateBy(x: offset, y: 0)
+                for index in 0..<95 {
+                    UIColor(white: CGFloat(2 + index % 8) / 10, alpha: 1).setFill()
+                    ctx.fill(CGRect(x: (index * 73) % 490, y: (index * 59) % 360,
+                                    width: 5 + index % 17, height: 8 + index % 13))
+                }
+            }
+        }
+        let stack = ExposureStack(seconds: 30)
+        stack.add(frame(offset: 0))
+        stack.add(frame(offset: 7))
+        XCTAssertEqual(stack.accepted, 2)
+        stack.add(frame(offset: 0, flat: true))
+        XCTAssertEqual(stack.accepted, 2)
+    }
+
     func testEmptyStackDoesNotSaveCorruptJPEG() {
         let stack = ExposureStack(seconds: 30)
         stack.add(Data([0, 1, 2]))

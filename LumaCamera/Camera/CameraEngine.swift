@@ -41,6 +41,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     private var selectedSize: PhotoSize?
     private var stack: ExposureStack?
     private var previousAutoExposureLimit: CMTime?
+    private var previousCustomExposure: (duration: CMTime, iso: Float)?
     private var stabilize = true
     private var mirrorSelfies = false
     private var audioAllowed = false
@@ -163,7 +164,8 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     }
 
     func setZoom(_ value: Double) {
-        withDevice { device in
+        withDevice { [self] device in
+            guard mode != .photo || !nativeBayer(encoding) else { return }
             let upper = Double(device.maxAvailableVideoZoomFactor)
             device.videoZoomFactor = CGFloat(CameraMath.clamp(value, lower: 1, upper: upper))
         }
@@ -248,6 +250,11 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         queue.async { [self] in
             guard mode == .photo, stack == nil, photoProcessors.isEmpty else { publishCapabilities(); return }
             if photoEncodings.contains(encoding) { self.encoding = encoding }
+            if nativeBayer(self.encoding), let device = videoInput?.device,
+               (try? device.lockForConfiguration()) != nil {
+                device.videoZoomFactor = 1
+                device.unlockForConfiguration()
+            }
             if let size, outputSizes.contains(size) { selectedSize = size }
             if selectedSize.map(outputSizes.contains) != true { selectedSize = photoSizes.first }
             publishCapabilities()
@@ -265,11 +272,20 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             configureConnections()
             if seconds > 0 {
                 stack = ExposureStack(seconds: min(30, seconds))
-                if let device = videoInput?.device, device.exposureMode == .continuousAutoExposure,
+                if let device = videoInput?.device,
                    (try? device.lockForConfiguration()) != nil {
-                    previousAutoExposureLimit = device.activeMaxExposureDuration
                     let limits = shutterLimits(device)
-                    device.activeMaxExposureDuration = CMTime(seconds: CameraMath.clamp(1.0 / 30, lower: limits.lowerBound, upper: limits.upperBound), preferredTimescale: 1_000_000)
+                    let cap = CameraMath.clamp(1.0 / 30, lower: limits.lowerBound, upper: limits.upperBound)
+                    let duration = CMTime(seconds: cap, preferredTimescale: 1_000_000_000)
+                    if device.exposureMode == .continuousAutoExposure {
+                        previousAutoExposureLimit = device.activeMaxExposureDuration
+                        device.activeMaxExposureDuration = duration
+                    } else if device.exposureMode == .custom, device.exposureDuration.seconds > cap {
+                        previousCustomExposure = (device.exposureDuration, device.iso)
+                        let compensated = Double(device.iso) * device.exposureDuration.seconds / cap
+                        let iso = CameraMath.clamp(compensated, lower: Double(device.activeFormat.minISO), upper: Double(device.activeFormat.maxISO))
+                        device.setExposureModeCustom(duration: duration, iso: Float(iso), completionHandler: nil)
+                    }
                     device.unlockForConfiguration()
                 }
             }
@@ -300,7 +316,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         let id = settings.uniqueID
         let ext = type == .raw ? "dng" : type == .heif ? "heic" : "jpg"
         let isStackFrame = series != nil
-        let processor = PhotoProcessor(fileExtension: ext) { [weak self, weak series] result in
+        let processor = PhotoProcessor(fileExtension: ext) { [weak self, series] result in
             guard let self else { return }
             self.queue.async {
                 self.photoProcessors.removeValue(forKey: id)
@@ -310,7 +326,10 @@ final class CameraEngine: NSObject, @unchecked Sendable {
                     } else { self.event(.photo(result)) }
                     return
                 }
-                guard let series, self.stack === series else { return }
+                guard let series, self.stack === series else {
+                    self.event(.stackCancelled)
+                    return
+                }
                 if case .success(let frame) = result {
                     autoreleasepool { series.add(frame.data) }
                     self.event(.stackProgress(series.accepted))
@@ -334,6 +353,12 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             device.activeMaxExposureDuration = limit
             device.unlockForConfiguration()
         }
+        if let previous = previousCustomExposure, let device = videoInput?.device,
+           (try? device.lockForConfiguration()) != nil {
+            device.setExposureModeCustom(duration: previous.duration, iso: previous.iso, completionHandler: nil)
+            device.unlockForConfiguration()
+        }
+        previousCustomExposure = nil
         previousAutoExposureLimit = nil
         configureConnections()
     }
@@ -343,7 +368,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     private func cancelStackIfNeeded() {
         guard stack != nil else { return }
         clearStack()
-        event(.stackCancelled)
+        if photoProcessors.isEmpty { event(.stackCancelled) }
     }
 
     func startRecording() {
@@ -499,7 +524,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         result.maxShutter = limits.upperBound
         result.minEV = max(-3, Double(device.minExposureTargetBias))
         result.maxEV = min(3, Double(device.maxExposureTargetBias))
-        result.maxZoom = Double(device.maxAvailableVideoZoomFactor)
+        result.maxZoom = mode == .photo && nativeBayer(encoding) ? 1 : Double(device.maxAvailableVideoZoomFactor)
         result.hasAudio = audioInput != nil
         let connection = movieOutput.connection(with: .video)
         result.canStabilizeVideo = connection?.isVideoStabilizationSupported == true && device.activeFormat.isVideoStabilizationModeSupported(.standard)

@@ -40,8 +40,17 @@ final class ExposureStack {
               let transform = request.results?.first?.alignmentTransform,
               abs(transform.tx) <= CGFloat(small.width) * 0.055,
               abs(transform.ty) <= CGFloat(small.height) * 0.055 else { return }
-        let dx = transform.tx * CGFloat(frame.width) / CGFloat(small.width)
-        let dy = transform.ty * CGFloat(frame.height) / CGFloat(small.height)
+        // Verify the registration against the image content; low-texture or changed scenes can
+        // produce a plausible displacement that would still smear edges in the final image.
+        let fixed = CIImage(cgImage: guide), moving = CIImage(cgImage: small)
+        let overlap = fixed.extent.insetBy(dx: fixed.extent.width * 0.065, dy: fixed.extent.height * 0.065)
+        let candidates = [transform, transform.inverted(), .identity]
+        let matches = candidates.map { candidate in
+            (transform: candidate, error: registrationError(moving.transformed(by: candidate), fixed, overlap))
+        }
+        guard let match = matches.min(by: { $0.error < $1.error }), match.error < 0.15 else { return }
+        let dx = match.transform.tx * CGFloat(frame.width) / CGFloat(small.width)
+        let dy = match.transform.ty * CGFloat(frame.height) / CGFloat(small.height)
         let base = CIImage(cgImage: anchor)
         let prior = CIImage(cgImage: composite)
         let aligned = CIImage(cgImage: frame)
@@ -76,6 +85,19 @@ final class ExposureStack {
             throw CaptureFailure.noPhotoData
         }
         return CapturedPhoto(data: data, fileExtension: "jpg")
+    }
+
+    private func registrationError(_ moving: CIImage, _ fixed: CIImage, _ area: CGRect) -> Double {
+        let residual = moving.applyingFilter("CIDifferenceBlendMode", parameters: [kCIInputBackgroundImageKey: fixed])
+        let average = residual.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: area)])
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { bytes in
+            if let address = bytes.baseAddress {
+                context.render(average, toBitmap: address, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                               format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.linearSRGB))
+            }
+        }
+        return (Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])) / (3 * 255)
     }
 
     private func setAnchor(_ frame: CGImage, guide: CGImage, sharpness: Double) {
