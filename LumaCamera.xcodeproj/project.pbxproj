@@ -1,0 +1,441 @@
+// !$*UTF8*$!
+{
+	"archiveVersion" = 1;
+	"classes" = {
+	};
+	"objectVersion" = 56;
+	"objects" = {
+		"F2183305D2D9B5C593BD2D66" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "LumaCameraApp.swift";
+			"sourceTree" = "<group>";
+		};
+		"088DAD10EA4094785A7C4C2F" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = F2183305D2D9B5C593BD2D66;
+		};
+		"FB45A9D492CC58AF4B03EFEE" = {
+			"isa" = PBXGroup;
+			"children" = (F2183305D2D9B5C593BD2D66,);
+			"path" = "App";
+			"sourceTree" = "<group>";
+		};
+		"43FFFF47E3D2FA05AE62AF68" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "CameraEngine.swift";
+			"sourceTree" = "<group>";
+		};
+		"D029619E298B4944E6A8B36B" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 43FFFF47E3D2FA05AE62AF68;
+		};
+		"254F1BFCA5A520999218611D" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "CameraPreview.swift";
+			"sourceTree" = "<group>";
+		};
+		"90F657E45723D0CF32612CFA" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 254F1BFCA5A520999218611D;
+		};
+		"17AED825C5245954CD3E70B8" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "PhotoProcessor.swift";
+			"sourceTree" = "<group>";
+		};
+		"82139D2C8170E193A7757837" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 17AED825C5245954CD3E70B8;
+		};
+		"DC86A33064D7B59FA66C2DBB" = {
+			"isa" = PBXGroup;
+			"children" = (43FFFF47E3D2FA05AE62AF68,254F1BFCA5A520999218611D,17AED825C5245954CD3E70B8,);
+			"path" = "Camera";
+			"sourceTree" = "<group>";
+		};
+		"47A79BC5EE4CBB9D265EEF21" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "CameraModel.swift";
+			"sourceTree" = "<group>";
+		};
+		"497296BBFF55544F4A19F964" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 47A79BC5EE4CBB9D265EEF21;
+		};
+		"7C54DE21C6AEF78804DCB2F0" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "CameraTypes.swift";
+			"sourceTree" = "<group>";
+		};
+		"E097044291AD83DF07DAF8C8" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 7C54DE21C6AEF78804DCB2F0;
+		};
+		"365CCA1BC40065B4AE4415EF" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "MediaStore.swift";
+			"sourceTree" = "<group>";
+		};
+		"3690965EAC89840009E2D352" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 365CCA1BC40065B4AE4415EF;
+		};
+		"D155FC46BCBC6FFA873FE59B" = {
+			"isa" = PBXGroup;
+			"children" = (47A79BC5EE4CBB9D265EEF21,7C54DE21C6AEF78804DCB2F0,365CCA1BC40065B4AE4415EF,);
+			"path" = "Models";
+			"sourceTree" = "<group>";
+		};
+		"B1F3B0BDE30BA4AC970E555B" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = folder.assetcatalog;
+			"path" = "Assets.xcassets";
+			"sourceTree" = "<group>";
+		};
+		"63040B10092ED628F9CFA6E7" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = B1F3B0BDE30BA4AC970E555B;
+		};
+		"E5040D376F5F80A83F91DC01" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = text.plist.xml;
+			"path" = "Info.plist";
+			"sourceTree" = "<group>";
+		};
+		"241652B4BF8F7E17B087E405" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = text.xml;
+			"path" = "PrivacyInfo.xcprivacy";
+			"sourceTree" = "<group>";
+		};
+		"B3402A03A937CF7164A14A01" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 241652B4BF8F7E17B087E405;
+		};
+		"6B99ADDA80FC5AEE65E4516C" = {
+			"isa" = PBXGroup;
+			"children" = (B1F3B0BDE30BA4AC970E555B,E5040D376F5F80A83F91DC01,241652B4BF8F7E17B087E405,);
+			"path" = "Resources";
+			"sourceTree" = "<group>";
+		};
+		"EE52A063F964B2E606D81028" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "CameraView.swift";
+			"sourceTree" = "<group>";
+		};
+		"28FD0B98193571346F3AD41F" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = EE52A063F964B2E606D81028;
+		};
+		"A3333A2E0EF36D48C7231A5F" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "GalleryView.swift";
+			"sourceTree" = "<group>";
+		};
+		"822B8C5F362AFEEAA2E986F9" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = A3333A2E0EF36D48C7231A5F;
+		};
+		"18EC77D788CA750A1E56E7B2" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "ProControlsView.swift";
+			"sourceTree" = "<group>";
+		};
+		"8731F53A6C858873DA223920" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = 18EC77D788CA750A1E56E7B2;
+		};
+		"E982A0DFB5526BC93E92D234" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "SettingsView.swift";
+			"sourceTree" = "<group>";
+		};
+		"1934997E1408FC6BA7C84116" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = E982A0DFB5526BC93E92D234;
+		};
+		"8D5019F56936ADC2AC3F584C" = {
+			"isa" = PBXGroup;
+			"children" = (EE52A063F964B2E606D81028,A3333A2E0EF36D48C7231A5F,18EC77D788CA750A1E56E7B2,E982A0DFB5526BC93E92D234,);
+			"path" = "Views";
+			"sourceTree" = "<group>";
+		};
+		"248DCD9C6E5CA1CC534EE3E2" = {
+			"isa" = PBXGroup;
+			"children" = (FB45A9D492CC58AF4B03EFEE,DC86A33064D7B59FA66C2DBB,D155FC46BCBC6FFA873FE59B,6B99ADDA80FC5AEE65E4516C,8D5019F56936ADC2AC3F584C,);
+			"path" = "LumaCamera";
+			"sourceTree" = "<group>";
+		};
+		"AB44AD6B90F29E51E92D7FB3" = {
+			"isa" = PBXFileReference;
+			"lastKnownFileType" = sourcecode.swift;
+			"path" = "CameraMathTests.swift";
+			"sourceTree" = "<group>";
+		};
+		"C4AB218E332F2FC005E01C1B" = {
+			"isa" = PBXBuildFile;
+			"fileRef" = AB44AD6B90F29E51E92D7FB3;
+		};
+		"D41D74C613D5F872CC314C22" = {
+			"isa" = PBXGroup;
+			"children" = (AB44AD6B90F29E51E92D7FB3,);
+			"path" = "LumaCameraTests";
+			"sourceTree" = "<group>";
+		};
+		"B6CDB6E5D160E013280D3C68" = {
+			"isa" = PBXFileReference;
+			"explicitFileType" = wrapper.application;
+			"includeInIndex" = 0;
+			"path" = "LumaCamera.app";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"A8D8270AA6DB8732282C9541" = {
+			"isa" = PBXFileReference;
+			"explicitFileType" = wrapper.cfbundle;
+			"includeInIndex" = 0;
+			"path" = "LumaCameraTests.xctest";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"FBDC4F23F93125BBEEAE800C" = {
+			"isa" = PBXGroup;
+			"children" = (B6CDB6E5D160E013280D3C68,A8D8270AA6DB8732282C9541,);
+			"name" = "Products";
+			"sourceTree" = "<group>";
+		};
+		"B28B7AF69320201D1CF206EB" = {
+			"isa" = PBXGroup;
+			"children" = (248DCD9C6E5CA1CC534EE3E2,D41D74C613D5F872CC314C22,FBDC4F23F93125BBEEAE800C,);
+			"sourceTree" = "<group>";
+		};
+		"FDBEB636160CC4A63F780304" = {
+			"isa" = PBXSourcesBuildPhase;
+			"buildActionMask" = 2147483647;
+			"files" = (088DAD10EA4094785A7C4C2F,D029619E298B4944E6A8B36B,90F657E45723D0CF32612CFA,82139D2C8170E193A7757837,497296BBFF55544F4A19F964,E097044291AD83DF07DAF8C8,3690965EAC89840009E2D352,28FD0B98193571346F3AD41F,822B8C5F362AFEEAA2E986F9,8731F53A6C858873DA223920,1934997E1408FC6BA7C84116,);
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"4AC6D2D3EB3B918C36F7C620" = {
+			"isa" = PBXSourcesBuildPhase;
+			"buildActionMask" = 2147483647;
+			"files" = (C4AB218E332F2FC005E01C1B,);
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"2BF5DE592226D457D3BCDAC0" = {
+			"isa" = PBXResourcesBuildPhase;
+			"buildActionMask" = 2147483647;
+			"files" = (63040B10092ED628F9CFA6E7,B3402A03A937CF7164A14A01,);
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"FA3C5073B463D1BB4154A72F" = {
+			"isa" = PBXFrameworksBuildPhase;
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"6AEA91B3ED7C8BDAF5C2FDA9" = {
+			"isa" = PBXFrameworksBuildPhase;
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"AB52CB08E0FDF02BF6C67C33" = {
+			"isa" = XCBuildConfiguration;
+			"buildSettings" = {
+				"ALWAYS_SEARCH_USER_PATHS" = "NO";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"CLANG_ENABLE_OBJC_ARC" = "YES";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "26.0";
+				"SDKROOT" = "iphoneos";
+				"SWIFT_VERSION" = "5.0";
+				"SWIFT_STRICT_CONCURRENCY" = "complete";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf";
+				"ENABLE_TESTABILITY" = "YES";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG $(inherited)";
+			};
+			"name" = "Debug";
+		};
+		"5283471FF90C511CFE244FFF" = {
+			"isa" = XCBuildConfiguration;
+			"buildSettings" = {
+				"ALWAYS_SEARCH_USER_PATHS" = "NO";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"CLANG_ENABLE_OBJC_ARC" = "YES";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "26.0";
+				"SDKROOT" = "iphoneos";
+				"SWIFT_VERSION" = "5.0";
+				"SWIFT_STRICT_CONCURRENCY" = "complete";
+				"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf-with-dsym";
+				"ENABLE_TESTABILITY" = "NO";
+				"SWIFT_COMPILATION_MODE" = "wholemodule";
+			};
+			"name" = "Release";
+		};
+		"4BA304E783CFBB9FA6E56552" = {
+			"isa" = XCConfigurationList;
+			"buildConfigurations" = (AB52CB08E0FDF02BF6C67C33,5283471FF90C511CFE244FFF,);
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"EF00B4C26D3BA245CBAB3F00" = {
+			"isa" = XCBuildConfiguration;
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"DEVELOPMENT_TEAM" = "";
+				"GENERATE_INFOPLIST_FILE" = "NO";
+				"INFOPLIST_FILE" = "LumaCamera/Resources/Info.plist";
+				"MARKETING_VERSION" = "0.1.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.example.LumaCamera";
+				"PRODUCT_NAME" = "$(TARGET_NAME)";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"SUPPORTS_MACCATALYST" = "NO";
+				"SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD" = "NO";
+				"SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD" = "NO";
+				"TARGETED_DEVICE_FAMILY" = "1";
+				"SWIFT_EMIT_LOC_STRINGS" = "YES";
+				"ENABLE_PREVIEWS" = "YES";
+			};
+			"name" = "Debug";
+		};
+		"49B4940C5F901788C278DD41" = {
+			"isa" = XCBuildConfiguration;
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"DEVELOPMENT_TEAM" = "";
+				"GENERATE_INFOPLIST_FILE" = "NO";
+				"INFOPLIST_FILE" = "LumaCamera/Resources/Info.plist";
+				"MARKETING_VERSION" = "0.1.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.example.LumaCamera";
+				"PRODUCT_NAME" = "$(TARGET_NAME)";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"SUPPORTS_MACCATALYST" = "NO";
+				"SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD" = "NO";
+				"SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD" = "NO";
+				"TARGETED_DEVICE_FAMILY" = "1";
+				"SWIFT_EMIT_LOC_STRINGS" = "YES";
+				"ENABLE_PREVIEWS" = "YES";
+			};
+			"name" = "Release";
+		};
+		"BF6B243F84FA915024E66DCC" = {
+			"isa" = XCConfigurationList;
+			"buildConfigurations" = (EF00B4C26D3BA245CBAB3F00,49B4940C5F901788C278DD41,);
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"BA1313667AFF67C3D4D3D6F1" = {
+			"isa" = XCBuildConfiguration;
+			"buildSettings" = {
+				"CODE_SIGN_STYLE" = "Automatic";
+				"DEVELOPMENT_TEAM" = "";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.example.LumaCameraTests";
+				"PRODUCT_NAME" = "$(TARGET_NAME)";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"TARGETED_DEVICE_FAMILY" = "1";
+				"TEST_HOST" = "$(BUILT_PRODUCTS_DIR)/LumaCamera.app/LumaCamera";
+				"BUNDLE_LOADER" = "$(TEST_HOST)";
+			};
+			"name" = "Debug";
+		};
+		"DA3246F3964ABD33305FD4C3" = {
+			"isa" = XCBuildConfiguration;
+			"buildSettings" = {
+				"CODE_SIGN_STYLE" = "Automatic";
+				"DEVELOPMENT_TEAM" = "";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.example.LumaCameraTests";
+				"PRODUCT_NAME" = "$(TARGET_NAME)";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"TARGETED_DEVICE_FAMILY" = "1";
+				"TEST_HOST" = "$(BUILT_PRODUCTS_DIR)/LumaCamera.app/LumaCamera";
+				"BUNDLE_LOADER" = "$(TEST_HOST)";
+			};
+			"name" = "Release";
+		};
+		"87251A90A385CDEAAE8941C5" = {
+			"isa" = XCConfigurationList;
+			"buildConfigurations" = (BA1313667AFF67C3D4D3D6F1,DA3246F3964ABD33305FD4C3,);
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"68CEED0E24FFE1770DE23E8A" = {
+			"isa" = PBXContainerItemProxy;
+			"containerPortal" = 98F54143AB4E86B28C3AFEE0;
+			"proxyType" = 1;
+			"remoteGlobalIDString" = 29C7B681C8D62CBAC94D51C0;
+			"remoteInfo" = "LumaCamera";
+		};
+		"85BEBAB69A5A92565C9910BA" = {
+			"isa" = PBXTargetDependency;
+			"target" = 29C7B681C8D62CBAC94D51C0;
+			"targetProxy" = 68CEED0E24FFE1770DE23E8A;
+		};
+		"29C7B681C8D62CBAC94D51C0" = {
+			"isa" = PBXNativeTarget;
+			"buildConfigurationList" = BF6B243F84FA915024E66DCC;
+			"buildPhases" = (FDBEB636160CC4A63F780304,FA3C5073B463D1BB4154A72F,2BF5DE592226D457D3BCDAC0,);
+			"buildRules" = ();
+			"dependencies" = ();
+			"name" = "LumaCamera";
+			"productName" = "LumaCamera";
+			"productReference" = B6CDB6E5D160E013280D3C68;
+			"productType" = "com.apple.product-type.application";
+		};
+		"EA5815D3D83100CE3F564964" = {
+			"isa" = PBXNativeTarget;
+			"buildConfigurationList" = 87251A90A385CDEAAE8941C5;
+			"buildPhases" = (4AC6D2D3EB3B918C36F7C620,6AEA91B3ED7C8BDAF5C2FDA9,);
+			"buildRules" = ();
+			"dependencies" = (85BEBAB69A5A92565C9910BA,);
+			"name" = "LumaCameraTests";
+			"productName" = "LumaCameraTests";
+			"productReference" = A8D8270AA6DB8732282C9541;
+			"productType" = "com.apple.product-type.bundle.unit-test";
+		};
+		"98F54143AB4E86B28C3AFEE0" = {
+			"isa" = PBXProject;
+			"attributes" = {
+				"BuildIndependentTargetsInParallel" = "YES";
+				"LastUpgradeCheck" = "2600";
+				"TargetAttributes" = {
+					"29C7B681C8D62CBAC94D51C0" = {
+						"CreatedOnToolsVersion" = "26.0";
+					};
+					"EA5815D3D83100CE3F564964" = {
+						"CreatedOnToolsVersion" = "26.0";
+						"TestTargetID" = 29C7B681C8D62CBAC94D51C0;
+					};
+				};
+			};
+			"buildConfigurationList" = 4BA304E783CFBB9FA6E56552;
+			"compatibilityVersion" = "Xcode 14.0";
+			"developmentRegion" = "zh-Hans";
+			"hasScannedForEncodings" = 0;
+			"knownRegions" = ("en","zh-Hans","Base",);
+			"mainGroup" = B28B7AF69320201D1CF206EB;
+			"productRefGroup" = FBDC4F23F93125BBEEAE800C;
+			"projectDirPath" = "";
+			"projectRoot" = "";
+			"targets" = (29C7B681C8D62CBAC94D51C0,EA5815D3D83100CE3F564964,);
+		};
+	};
+	"rootObject" = 98F54143AB4E86B28C3AFEE0;
+}

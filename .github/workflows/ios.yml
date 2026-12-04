@@ -1,0 +1,50 @@
+name: iOS build and tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select an installed Xcode with iOS 26 SDK or later
+        shell: bash
+        run: |
+          set -euo pipefail
+          selected_xcode=''
+          while IFS= read -r candidate; do
+            candidate_sdk=$(DEVELOPER_DIR="$candidate/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)
+            if [[ "$candidate_sdk" =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 26 )); then
+              selected_xcode="$candidate"
+              break
+            fi
+          done < <(find /Applications -maxdepth 1 -name 'Xcode*.app' | sort -r)
+          if [ -z "$selected_xcode" ]; then
+            echo 'This runner has no Xcode with an iOS 26+ SDK. Choose an updated macOS runner.' >&2
+            exit 1
+          fi
+          sudo xcode-select --switch "$selected_xcode/Contents/Developer"
+          xcodebuild -version
+      - name: Build simulator app
+        run: bash scripts/build.sh build
+      - name: Run unit tests
+        run: bash scripts/build.sh test
+      - name: Validate unsigned device build
+        run: bash scripts/build.sh device
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: LumaCamera-test-results
+          path: build/Tests-*.xcresult
+          if-no-files-found: ignore
+      - name: Upload unsigned device build for developer review
+        uses: actions/upload-artifact@v7
+        with:
+          name: LumaCamera-unsigned-app-not-installable
+          path: build/Build/Products/Release-iphoneos/LumaCamera.app
