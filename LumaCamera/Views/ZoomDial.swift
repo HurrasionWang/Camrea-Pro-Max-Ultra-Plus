@@ -60,11 +60,9 @@ struct ZoomDial: View {
             @unknown default: break
             }
         }
-        .accessibilityRepresentation {
-            HStack {
-                ForEach(scale.stops, id: \.self) { preset in
-                    Button(ZoomScale.label(preset) + " 倍") { zoom.select(preset) }
-                }
+        .accessibilityActions {
+            ForEach(scale.stops, id: \.self) { preset in
+                Button(ZoomScale.label(preset) + " 倍") { zoom.select(preset) }
             }
         }
     }

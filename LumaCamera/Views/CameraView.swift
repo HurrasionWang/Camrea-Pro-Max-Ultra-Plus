@@ -40,7 +40,7 @@ struct CameraView: View {
             if let message = model.statusMessage { errorOverlay(message) }
         }
         .foregroundStyle(.white)
-        .background(.black.ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
         .statusBarHidden(true)
         .task { await model.activate() }
         .onChange(of: scenePhase) { _, phase in

@@ -70,6 +70,9 @@ final class CaptureFormatTests: XCTestCase {
         let stack = ExposureStack(seconds: 3)
         stack.add(frame)
         XCTAssertEqual(stack.accepted, 1)
+        let now = ProcessInfo.processInfo.systemUptime
+        XCTAssertFalse(stack.shouldFinish(stability: .moving, now: now))
+        XCTAssertTrue(stack.shouldFinish(stability: .moving, now: now + 0.65))
         let fused = try stack.finish()
         let reduced = try fused.resized(longEdge: 128)
         let source = try XCTUnwrap(CGImageSourceCreateWithData(reduced.data as CFData, nil))

@@ -40,7 +40,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     private var encoding = PhotoEncoding.jpeg
     private var selectedSize: PhotoSize?
     private var stack: ExposureStack?
-    private var previousAutoExposureLimit: CMTime?
+    private var adjustedExposureLimit = false
     private let motion = MotionMonitor()
     private var nightMeter = NightMeter()
     private let processing = DispatchQueue(label: "camera.luma.night", qos: .userInitiated)
@@ -93,7 +93,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
 
     func changeMode(_ nextMode: CaptureMode, audioAllowed: Bool, stabilize: Bool) {
         queue.async { [self] in
-            guard configured, !recordingBusy, photoProcessors.isEmpty else { return }
+            guard configured, !recordingBusy, stack == nil, photoProcessors.isEmpty else { return }
             self.audioAllowed = audioAllowed
             self.stabilize = stabilize
             do {
@@ -119,7 +119,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
 
     func flipCamera() {
         queue.async { [self] in
-            guard let current = videoInput?.device, !recordingBusy, photoProcessors.isEmpty else { return }
+            guard let current = videoInput?.device, !recordingBusy, stack == nil, photoProcessors.isEmpty else { return }
             let next: AVCaptureDevice?
             if current.position == .front {
                 next = rearDeviceID.flatMap { id in devices().first { $0.uniqueID == id } }
@@ -135,7 +135,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
 
     private func replaceDevice(id: String) {
         queue.async { [self] in
-            guard !recordingBusy, photoProcessors.isEmpty,
+            guard !recordingBusy, stack == nil, photoProcessors.isEmpty,
                   let device = devices().first(where: { $0.uniqueID == id }) else { publishCapabilities(); return }
             switchDevice(to: device)
         }
@@ -325,11 +325,13 @@ final class CameraEngine: NSObject, @unchecked Sendable {
                                           supported: supported, ev: nightMeter.ev ?? 3)
                     event(.nightStarted(Date(), seconds))
                     if device.exposureMode == .continuousAutoExposure, (try? device.lockForConfiguration()) != nil {
-                        let limits = shutterLimits(device)
-                        let cap = CameraMath.clamp(supported ? 1.0 / 6 : 1.0 / 30,
-                                                   lower: limits.lowerBound, upper: limits.upperBound)
-                        previousAutoExposureLimit = device.activeMaxExposureDuration
-                        device.activeMaxExposureDuration = CMTime(seconds: cap, preferredTimescale: 1_000_000_000)
+                        let format = device.activeFormat
+                        let target = CMTime(value: 1, timescale: supported ? 6 : 30)
+                        if format.minExposureDuration.isNumeric, format.maxExposureDuration.isNumeric,
+                           format.minExposureDuration <= format.maxExposureDuration {
+                            device.activeMaxExposureDuration = min(format.maxExposureDuration, max(format.minExposureDuration, target))
+                            adjustedExposureLimit = true
+                        }
                         device.unlockForConfiguration()
                     }
                 }
@@ -423,12 +425,12 @@ final class CameraEngine: NSObject, @unchecked Sendable {
 
     private func clearStack() {
         stack = nil
-        if let limit = previousAutoExposureLimit, let device = videoInput?.device,
+        if adjustedExposureLimit, let device = videoInput?.device,
            (try? device.lockForConfiguration()) != nil {
-            device.activeMaxExposureDuration = limit
+            device.activeMaxExposureDuration = .invalid
             device.unlockForConfiguration()
         }
-        previousAutoExposureLimit = nil
+        adjustedExposureLimit = false
         configureConnections()
     }
 
@@ -454,7 +456,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
                 event(.movie(.failure(CaptureFailure.cannotConfigure)))
                 return
             }
-            if let device = videoInput?.device, device.primaryConstituentDeviceSwitchingBehavior != .unsupported {
+            if let device = videoInput?.device, device.activePrimaryConstituentDeviceSwitchingBehavior != .unsupported {
                 movieOutput.isPrimaryConstituentDeviceSwitchingBehaviorForRecordingEnabled = false
             }
             movieOutput.setOutputSettings([AVVideoCodecKey: codec], for: connection)
@@ -559,7 +561,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
             if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
-            if device.primaryConstituentDeviceSwitchingBehavior != .unsupported {
+            if device.activePrimaryConstituentDeviceSwitchingBehavior != .unsupported {
                 device.setPrimaryConstituentDeviceSwitchingBehavior(.auto, restrictedSwitchingBehaviorConditions: [])
             }
             let bayer = mode == .photo && nativeBayer(encoding)
@@ -664,6 +666,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             guard let self else { return }
             self.queue.async {
                 self.cancelStackIfNeeded()
+                self.motion.stop()
                 self.event(.interrupted("相机暂时被系统或其他 App 占用，恢复后可继续拍摄。"))
                 if self.recordingBusy {
                     self.stopRequested = true
@@ -674,6 +677,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         observations.append(center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { [weak self] _ in
             guard let self else { return }
             self.queue.async {
+                if self.wantsActive, self.mode == .photo { self.motion.start() }
                 self.event(.interrupted(nil))
                 if self.wantsActive, !self.session.isRunning { self.session.startRunning() }
                 self.event(.running(self.session.isRunning))
