@@ -274,7 +274,7 @@ struct CameraView: View {
             }.buttonStyle(.borderedProminent).tint(.lumaAccent).foregroundStyle(.black)
         }
         .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black.opacity(0.84).ignoresSafeArea())
+        .background { Color.black.opacity(0.84).ignoresSafeArea() }
     }
 }
 

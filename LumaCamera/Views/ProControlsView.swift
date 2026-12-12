@@ -76,12 +76,12 @@ struct ProControlsView: View {
     @ViewBuilder private func slider(for control: ProControl) -> some View {
         switch control {
         case .ev:
-            Slider(value: Binding(get: { model.ev }, set: model.setEV), in: model.capabilities.minEV...max(model.capabilities.minEV + 0.01, model.capabilities.maxEV), step: 0.1)
+            Slider(value: Binding(get: { model.ev }, set: { model.setEV($0) }), in: model.capabilities.minEV...max(model.capabilities.minEV + 0.01, model.capabilities.maxEV), step: 0.1)
                 .disabled(model.manualExposure).accessibilityLabel("曝光补偿")
         case .iso:
             Slider(value: Binding(get: {
                 CameraMath.clamp(model.manualExposure ? model.manualISO : model.metering.iso, lower: model.capabilities.minISO, upper: model.capabilities.maxISO)
-            }, set: model.setISO), in: model.capabilities.minISO...max(model.capabilities.minISO + 1, model.capabilities.maxISO))
+            }, set: { model.setISO($0) }), in: model.capabilities.minISO...max(model.capabilities.minISO + 1, model.capabilities.maxISO))
                 .accessibilityLabel("ISO 感光度")
         case .shutter:
             Slider(value: Binding(get: {
@@ -89,7 +89,7 @@ struct ProControlsView: View {
             }, set: { model.setShutter(progress: $0) }), in: 0...1)
                 .accessibilityLabel("快门时间")
         case .whiteBalance:
-            Slider(value: Binding(get: { model.manualWhiteBalance ? model.whiteBalance : CameraMath.clamp(model.metering.kelvin, lower: 2500, upper: 9000) }, set: model.setWhiteBalance), in: 2500...9000, step: 50)
+            Slider(value: Binding(get: { model.manualWhiteBalance ? model.whiteBalance : CameraMath.clamp(model.metering.kelvin, lower: 2500, upper: 9000) }, set: { model.setWhiteBalance($0) }), in: 2500...9000, step: 50)
                 .accessibilityLabel("白平衡色温")
         }
     }
