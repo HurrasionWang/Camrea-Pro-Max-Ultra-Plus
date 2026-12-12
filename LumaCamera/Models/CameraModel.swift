@@ -81,6 +81,58 @@ final class CameraModel: ObservableObject {
     }
 
     private let store = MediaStore()
+    let lutFiles = LUTFiles()
+    @Published private(set) var grade: LUTGrade?
+    @Published private(set) var loadingGrade = false
+    private var restoredGrade = false
+    private var shutterGrade: LUTGrade?
+
+    var photoGrade: LUTGrade? {
+        guard mode == .photo, capabilities.encoding != .raw, let grade, grade.strength > 0 else { return nil }
+        return grade
+    }
+
+    func setGrade(_ value: LUTGrade?) {
+        grade = value
+        UserDefaults.standard.set(value?.name, forKey: "lutFilename")
+        UserDefaults.standard.set(value?.strength, forKey: "lutStrength")
+    }
+
+    private func restoreGrade() async {
+        guard !restoredGrade else { return }
+        restoredGrade = true
+        guard let name = UserDefaults.standard.string(forKey: "lutFilename") else { return }
+        loadingGrade = true
+        defer { loadingGrade = false }
+        do {
+            let cube = try await lutFiles.load(name)
+            let amount = UserDefaults.standard.object(forKey: "lutStrength") as? Double ?? 1
+            grade = LUTGrade(name: name, cube: cube, strength: CameraMath.clamp(amount, lower: 0, upper: 1))
+        } catch {
+            setGrade(nil)
+            showToast("上次的 LUT 无法读取，已恢复原色")
+        }
+    }
+
+    func saveGradedCopy(_ item: CaptureItem, grade: LUTGrade) async throws {
+        guard !exportingIDs.contains(item.id) else { throw CaptureFailure.busy }
+        exportingIDs.insert(item.id)
+        defer { exportingIDs.remove(item.id) }
+        let newItem = try await LUTRenderer.shared.copy(of: item, grade: grade, into: store)
+        await finishSaving(newItem)
+    }
+
+    private func savePhoto(_ photo: CapturedPhoto, applying selected: LUTGrade?) async throws {
+        var result = photo
+        var fallback = false
+        if let selected {
+            do { result = try await LUTRenderer.shared.photo(photo, grade: selected) }
+            catch { fallback = true }
+        }
+        await finishSaving(try await store.store(photo: result))
+        if fallback { alert = CameraAlert(title: "已保存原色照片", message: "本次 LUT 调色失败，可以在作品中重试。") }
+    }
+
     private var authorizationInProgress = false
     private var inForeground = true
     private var countdownTask: Task<Void, Never>?
@@ -101,6 +153,7 @@ final class CameraModel: ObservableObject {
         authorizationInProgress = true
         defer { authorizationInProgress = false }
         isPreparing = true
+        await restoreGrade()
         var permission = AVCaptureDevice.authorizationStatus(for: .video)
         if permission == .notDetermined {
             let granted = await AVCaptureDevice.requestAccess(for: .video)
@@ -219,6 +272,7 @@ final class CameraModel: ObservableObject {
     private func capturePhotoNow() {
         zoom.stop()
         isCapturing = true
+        shutterGrade = photoGrade
         if nightSeconds == 0 {
             showCaptureFlash = true
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -348,14 +402,17 @@ final class CameraModel: ObservableObject {
             captureSeconds = seconds
             stackStarted = start
         case .stackCancelled:
+            shutterGrade = nil
             stackStarted = nil
             isCapturing = false
         case .photo(let result):
+            let selected = shutterGrade
+            shutterGrade = nil
             stackStarted = nil
             Task {
                 switch result {
                 case .success(let photo):
-                    do { await finishSaving(try await store.store(photo: photo)) }
+                    do { try await savePhoto(photo, applying: selected) }
                     catch { saveFailure(error) }
                 case .failure(let error): saveFailure(error)
                 }

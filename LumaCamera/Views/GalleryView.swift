@@ -87,6 +87,7 @@ private struct MediaDetailView: View {
     @State private var player: AVPlayer?
     @State private var showDelete = false
     @State private var showShare = false
+    @State private var showLUT = false
     @State private var failedLoading = false
 
     private var item: CaptureItem? { model.items.first { $0.id == itemID } }
@@ -109,7 +110,14 @@ private struct MediaDetailView: View {
                         Text(item.createdAt.formatted(date: .abbreviated, time: .standard)).font(.footnote)
                         Text(item.exportedToPhotos ? "已保存到系统照片" : "原文件保存在 App 内").font(.caption).foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 30) {
+                    HStack(spacing: 22) {
+                        if item.url.pathExtension.lowercased() != "dng" {
+                            Button { player?.pause(); showLUT = true } label: {
+                                Label("LUT", systemImage: "camera.filters")
+                            }
+                            .disabled(model.exportingIDs.contains(item.id))
+                            .accessibilityLabel("LUT 调色并另存副本")
+                        }
                         Button { player?.pause(); showShare = true } label: { Label("分享", systemImage: "square.and.arrow.up") }
                         Button { Task { await model.export(item) } } label: {
                             if model.exportingIDs.contains(item.id) { ProgressView() }
@@ -124,6 +132,7 @@ private struct MediaDetailView: View {
                     if item.kind == .video { player = AVPlayer(url: item.url) }
                     else { image = await ThumbnailLoader.shared.image(for: item, pixels: 2560); failedLoading = image == nil }
                 }
+                .sheet(isPresented: $showLUT) { LUTPanel(model: model, item: item) }
                 .sheet(isPresented: $showShare) { ActivitySheet(url: item.url) }
                 .confirmationDialog("删除 App 内的原文件？系统照片中的副本会保留。", isPresented: $showDelete, titleVisibility: .visible) {
                     Button("删除原文件", role: .destructive) { Task { await model.delete(item); if self.item == nil { dismiss() } } }

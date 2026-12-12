@@ -7,6 +7,8 @@ struct CameraView: View {
     @Environment(\.openURL) private var openURL
     @State private var showSettings = false
     @State private var showGallery = false
+    @State private var showFormats = false
+    @State private var showLUT = false
 
     var body: some View {
         ZStack {
@@ -52,9 +54,11 @@ struct CameraView: View {
             UIApplication.shared.isIdleTimerDisabled = capturing
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .sheet(isPresented: $showFormats) { CaptureFormatSheet(model: model) }
+        .sheet(isPresented: $showLUT) { LUTPanel(model: model, item: nil) }
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
         .sheet(isPresented: $showGallery) { GalleryView(model: model) }
-        .alert(item: Binding(get: { showGallery || showSettings ? nil : model.alert }, set: { model.alert = $0 })) { item in
+        .alert(item: Binding(get: { showGallery || showSettings || showFormats || showLUT ? nil : model.alert }, set: { model.alert = $0 })) { item in
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("知道了")))
         }
         .animation(.easeInOut(duration: 0.2), value: model.showPro)
@@ -105,7 +109,16 @@ struct CameraView: View {
                     .frame(height: 44)
             }.accessibilityLabel(model.showPro ? "收起专业调节" : "展开专业调节")
             Spacer(minLength: 0)
-            CaptureFormatMenu(model: model)
+            Button { showLUT = true } label: {
+                Image(systemName: "camera.filters")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(model.photoGrade == nil ? Color.white : Color.black)
+                    .frame(width: 44, height: 44)
+                    .background(model.photoGrade == nil ? Color.black.opacity(0.44) : Color.lumaAccent, in: Circle())
+            }
+            .disabled(model.loadingGrade)
+            .accessibilityLabel("LUT 调色与导入")
+            CaptureFormatMenu(model: model) { showFormats = true }
             Menu {
                 if model.mode == .photo {
                     Picker("定时拍摄", selection: $model.timerSeconds) {
@@ -114,6 +127,8 @@ struct CameraView: View {
                         Text("10 秒后拍摄").tag(10)
                     }
                 }
+                Button { showLUT = true } label: { Label("LUT 调色与导入", systemImage: "camera.filters") }
+                    .disabled(model.loadingGrade)
                 Toggle(isOn: $model.gridEnabled) { Label("九宫格", systemImage: "grid") }
                 Button { showSettings = true } label: { Label("相机设置", systemImage: "gearshape") }
             } label: {
