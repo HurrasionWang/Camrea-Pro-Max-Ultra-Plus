@@ -9,288 +9,278 @@ struct CameraView: View {
     @State private var showGallery = false
 
     var body: some View {
-        GeometryReader { geometry in
-            let compact = geometry.size.height < 720
-            VStack(spacing: compact ? 10 : 16) {
-                header
-                quickControls
-                viewfinder
-                    .aspectRatio(model.mode == .photo ? 3.0 / 4 : 9.0 / 16, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .frame(maxHeight: .infinity)
-                    .layoutPriority(1)
-                if model.showPro { ProControlsView(model: model) }
+        ZStack {
+            viewfinder.ignoresSafeArea()
+            VStack(spacing: 8) {
+                toolbar
+                cameraStatus
+                Spacer(minLength: 4)
+                if model.showPro, !model.isCapturing, !model.isRecording {
+                    ProControlsView(model: model)
+                        .padding(10)
+                        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 22))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if model.zoomEnabled {
+                    ZoomDial(zoom: model.zoom, scale: model.capabilities.zoomScale)
+                        .id(model.capabilities.deviceID)
+                } else if let start = model.stackStarted {
+                    nightProgress(start)
+                } else {
+                    Color.clear.frame(height: 48).allowsHitTesting(false)
+                }
                 modeSelector
                 captureControls
-
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .frame(maxWidth: 600)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
+            captureStatus
+            if let message = model.statusMessage { errorOverlay(message) }
         }
-        .background(LinearGradient(colors: [Color(red: 0.12, green: 0.11, blue: 0.09), Color.lumaBackground, .black], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
+        .foregroundStyle(.white)
+        .background(.black.ignoresSafeArea())
+        .statusBarHidden(true)
         .task { await model.activate() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.activate() } }
             if phase == .background { model.suspend() }
-            if phase == .inactive { model.cancelCountdown() }
+            if phase == .inactive { model.cancelCountdown(); model.zoom.stop() }
         }
+        .onChange(of: model.stackStarted != nil) { _, capturing in
+            UIApplication.shared.isIdleTimerDisabled = capturing
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
         .sheet(isPresented: $showGallery) { GalleryView(model: model) }
         .alert(item: Binding(get: { showGallery || showSettings ? nil : model.alert }, set: { model.alert = $0 })) { item in
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("知道了")))
         }
-        .overlay(alignment: .top) {
-            if let toast = model.toast {
-                Text(toast)
-                    .font(.system(size: 13, weight: .medium))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 18).padding(.vertical, 12)
-                    .glassEffect(.regular, in: Capsule())
-                    .padding(.top, 80).padding(.horizontal, 20)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
-        }
         .animation(.easeInOut(duration: 0.2), value: model.showPro)
-        .animation(.easeInOut(duration: 0.2), value: model.toast)
-    }
-
-    private var header: some View {
-        HStack(alignment: .center) {
-            HStack(spacing: 9) {
-                Image(systemName: "camera.aperture")
-                    .font(.system(size: 25, weight: .light)).foregroundStyle(Color.lumaAccent)
-                    .frame(width: 41, height: 41)
-                    .overlay { Circle().strokeBorder(Color.lumaAccent.opacity(0.38), lineWidth: 0.75) }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(AppIdentity.name)
-                        .font(.system(size: 18, weight: .medium, design: .serif))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 220, alignment: .leading)
-                    Text(AppIdentity.developer.uppercased()).tracking(1.5)
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.lumaAccent.opacity(0.85))
-                }
-            }
-            Spacer()
-            Button { showSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44) }
-                .glassEffect(.regular.interactive(), in: Circle())
-                .disabled(model.controlsLocked)
-                .accessibilityLabel("相机设置")
-        }
-        .foregroundStyle(.white)
-    }
-
-    private var quickControls: some View {
-        HStack {
-            Menu {
-                Picker("闪光灯", selection: $model.flash) {
-                    ForEach(FlashChoice.allCases) { choice in Label(choice.title, systemImage: choice.symbol).tag(choice) }
-                }
-            } label: {
-                Image(systemName: model.flash.symbol).frame(width: 44, height: 36)
-                    .foregroundStyle(model.flash == .off ? .white.opacity(0.65) : Color.lumaAccent)
-            }
-            .disabled(model.controlsLocked || model.mode == .video || !model.capabilities.hasFlash || model.longSeconds > 0 || model.capabilities.encoding == .raw)
-            .accessibilityLabel("闪光灯，\(model.flash.title)")
-
-            Menu {
-                Picker("定时拍摄", selection: $model.timerSeconds) {
-                    Text("关闭").tag(0); Text("3 秒").tag(3); Text("10 秒").tag(10)
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "timer")
-                    if model.timerSeconds > 0 { Text("\(model.timerSeconds)s").font(.system(size: 11, design: .monospaced)) }
-                }.frame(minWidth: 44, minHeight: 36)
-            }
-            .disabled(model.controlsLocked || model.mode == .video)
-            .foregroundStyle(model.timerSeconds > 0 ? Color.lumaAccent : .white.opacity(0.65))
-            .accessibilityLabel("定时拍摄，\(model.timerSeconds) 秒")
-
-            Button { model.gridEnabled.toggle() } label: { Image(systemName: "grid").frame(width: 44, height: 36) }
-                .foregroundStyle(model.gridEnabled ? Color.lumaAccent : .white.opacity(0.65))
-                .accessibilityLabel(model.gridEnabled ? "关闭九宫格" : "开启九宫格")
-            Spacer()
-            Button { model.showPro.toggle(); if !model.showPro { model.selectedControl = nil } } label: {
-                Text("PRO").font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .tracking(1).padding(.horizontal, 14).frame(height: 32)
-                    .background(model.showPro ? Color.lumaAccent : .white.opacity(0.08), in: Capsule())
-                    .foregroundStyle(model.showPro ? Color.black : .white.opacity(0.7))
-            }.accessibilityLabel(model.showPro ? "收起专业调节" : "展开专业调节")
-        }
-        .font(.system(size: 16))
     }
 
     private var viewfinder: some View {
         ZStack {
-            Color.black
-            CameraPreview(engine: model.engine, device: model.activeDevice, zoom: model.metering.zoom,
+            CameraPreview(engine: model.engine, device: model.activeDevice, zoom: model.zoom,
                           enabled: model.isRunning && !model.isCapturing && !model.isSwitching && model.countdown == nil,
-                          focus: model.focus, setZoom: model.setZoom)
+                          focus: model.focus)
             if model.gridEnabled, model.isRunning { GridOverlay().allowsHitTesting(false) }
-            VStack {
-                HStack(alignment: .top) {
-                    if model.isRecording, let start = model.recordingStartedAt {
-                        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                            HStack(spacing: 6) {
-                                Circle().fill(.red).frame(width: 6, height: 6)
-                                Text(CameraMath.durationLabel(context.date.timeIntervalSince(start)))
-                            }
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .padding(9).background(.black.opacity(0.45), in: Capsule())
-                        }
-                    } else {
-                        HStack(spacing: 5) {
-                            Circle().fill(model.isRunning ? Color.lumaAccent : .gray).frame(width: 5, height: 5)
-                            Text(model.manualExposure ? "MANUAL" : "AUTO")
-                        }
-                        .font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(1.5)
-                        .padding(9).background(.black.opacity(0.35), in: Capsule())
-                    }
-                    Spacer()
-                    CaptureFormatMenu(model: model)
-                }
-                Spacer()
-                if model.focusLocked {
-                    Text(model.manualExposure ? "AF LOCK" : "AE / AF LOCK")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1)
-                        .foregroundStyle(Color.lumaAccent)
-                }
-                if model.mode == .video, !model.capabilities.hasAudio {
-                    Label("无声录像", systemImage: "mic.slash").font(.system(size: 11)).padding(6).background(.black.opacity(0.5), in: Capsule())
-                }
-                if let start = model.stackStarted {
-                    TimelineView(.periodic(from: start, by: 0.2)) { clock in
-                        let elapsed = max(0, clock.date.timeIntervalSince(start))
-                        VStack(spacing: 6) {
-                            Text("保持稳定 · 剩余 \(max(0, model.longSeconds - Int(elapsed))) 秒")
-                            ProgressView(value: min(1, elapsed / Double(max(1, model.longSeconds))))
-                            Text("已选 \(model.stackFrames) 帧 · 点快门取消")
-                        }
-                        .font(.caption.monospacedDigit()).padding(12).frame(maxWidth: 220)
-                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                }
-                lensSelector
-            }.padding(14)
-            if model.showCaptureFlash { Color.white.opacity(0.65).allowsHitTesting(false) }
-            if let count = model.countdown {
-                VStack(spacing: 12) {
-                    Text("\(count)").font(.system(size: 80, weight: .thin, design: .rounded))
-                    Text("轻点快门取消").font(.system(size: 12))
-                }
-                .shadow(radius: 20).allowsHitTesting(false)
-            }
-            if model.isPreparing || model.isSwitching {
-                ProgressView().tint(.white).padding(18).background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
-            }
-            if let message = model.statusMessage {
-                VStack(spacing: 16) {
-                    Image(systemName: model.cameraDenied ? "camera.fill" : "camera.badge.ellipsis").font(.system(size: 32, weight: .light))
-                    Text(message).font(.system(size: 14)).multilineTextAlignment(.center)
-                    Button(model.cameraDenied ? "前往系统设置" : "重新连接") {
-                        if model.cameraDenied, let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        else { Task { await model.activate() } }
-                    }.buttonStyle(.borderedProminent).tint(.lumaAccent).foregroundStyle(.black)
-                }
-                .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.black.opacity(0.78))
-            }
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.60), location: 0),
+                .init(color: .clear, location: 0.23),
+                .init(color: .clear, location: 0.61),
+                .init(color: .black.opacity(0.80), location: 1)
+            ], startPoint: .top, endPoint: .bottom).allowsHitTesting(false)
+            if model.showCaptureFlash { Color.black.opacity(0.65).allowsHitTesting(false) }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false) }
-        .accessibilityElement(children: .contain)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var lensSelector: some View {
-        HStack(spacing: 4) {
-            ForEach(model.capabilities.lenses) { lens in
-                Button { model.selectLens(lens) } label: {
-                    Text(lens.title).font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 12).frame(height: 34)
-                        .background(lens.id == model.capabilities.deviceID ? .white.opacity(0.16) : .clear, in: Capsule())
-                        .foregroundStyle(lens.id == model.capabilities.deviceID ? Color.lumaAccent : .white)
-                }.disabled(model.controlsLocked)
-            }
-            if model.capabilities.maxZoom > 1.01 {
+    private var toolbar: some View {
+        HStack(spacing: 6) {
+            if model.mode == .photo {
                 Menu {
-                    ForEach([1.0, 1.5, 2, 3, 5, 8, 10, 15, 25].filter { $0 <= model.capabilities.maxZoom }, id: \.self) { factor in
-                        Button(String(format: "%g×", factor)) { model.setZoom(factor) }
+                    Picker("闪光灯", selection: $model.flash) {
+                        ForEach(FlashChoice.allCases) { choice in
+                            Label(choice.title, systemImage: choice.symbol).tag(choice)
+                        }
                     }
                 } label: {
-                    Text(String(format: "%.1f×", model.metering.zoom))
-                        .monospacedDigit().font(.caption.bold()).foregroundStyle(Color.lumaAccent)
-                        .padding(.horizontal, 8).frame(minHeight: 34)
-                }.disabled(model.isCapturing || model.isSwitching || model.countdown != nil)
-                .accessibilityLabel("镜头内变焦")
+                    Image(systemName: model.flash.symbol)
+                        .foregroundStyle(model.flash == .off ? .white : Color.lumaAccent)
+                        .frame(width: 44, height: 44).background(.black.opacity(0.44), in: Circle())
+                }
+                .accessibilityLabel("闪光灯，\(model.flash.title)")
+                .disabled(!model.capabilities.hasFlash || model.capabilities.encoding == .raw)
             }
+            Button {
+                model.showPro.toggle()
+                if !model.showPro { model.selectedControl = nil }
+            } label: {
+                Text("PRO").font(.system(size: 12, weight: .bold, design: .rounded)).tracking(0.6)
+                    .frame(width: 51, height: 38)
+                    .foregroundStyle(model.showPro ? Color.black : .white)
+                    .background(model.showPro ? Color.lumaAccent : .black.opacity(0.44), in: Capsule())
+                    .frame(height: 44)
+            }.accessibilityLabel(model.showPro ? "收起专业调节" : "展开专业调节")
+            Spacer(minLength: 0)
+            CaptureFormatMenu(model: model)
+            Menu {
+                if model.mode == .photo {
+                    Picker("定时拍摄", selection: $model.timerSeconds) {
+                        Text("不定时").tag(0)
+                        Text("3 秒后拍摄").tag(3)
+                        Text("10 秒后拍摄").tag(10)
+                    }
+                }
+                Toggle(isOn: $model.gridEnabled) { Label("九宫格", systemImage: "grid") }
+                Button { showSettings = true } label: { Label("相机设置", systemImage: "gearshape") }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44).background(.black.opacity(0.44), in: Circle())
+            }
+            .accessibilityLabel("更多拍摄选项")
         }
-        .padding(4).background(.black.opacity(0.5), in: Capsule())
-        .opacity(model.isRunning ? 1 : 0)
+        .disabled(model.controlsLocked)
+    }
+
+    private var cameraStatus: some View {
+        HStack(spacing: 8) {
+            if model.isRecording, let start = model.recordingStartedAt {
+                TimelineView(.periodic(from: start, by: 0.5)) { clock in
+                    Text(CameraMath.durationLabel(clock.date.timeIntervalSince(start)))
+                        .monospacedDigit().padding(.horizontal, 12).frame(height: 30)
+                        .background(.red, in: Capsule())
+                }
+            }
+            if model.mode == .video, !model.capabilities.hasAudio {
+                Label("无声", systemImage: "mic.slash.fill").statusPill()
+            }
+            if model.mode == .photo, model.timerSeconds > 0 {
+                Label("\(model.timerSeconds)s", systemImage: "timer").statusPill()
+            }
+            if model.nightSeconds > 0 {
+                Label("\(model.nightSeconds)s", systemImage: "moon.fill")
+                    .foregroundStyle(Color.lumaAccent).statusPill()
+                    .accessibilityLabel("自动夜景，预计 \(model.nightSeconds) 秒")
+            }
+            if model.focusLocked { Text(model.manualExposure ? "AF 锁定" : "AE/AF 锁定").statusPill() }
+            if model.manualExposure { Text("M").statusPill() }
+        }
+        .font(.system(size: 12, weight: .semibold, design: .rounded))
+        .frame(height: 32)
+        .allowsHitTesting(false)
+    }
+
+    private func nightProgress(_ start: Date) -> some View {
+        TimelineView(.periodic(from: start, by: 0.1)) { clock in
+            let elapsed = max(0, clock.date.timeIntervalSince(start))
+            let seconds = max(1, model.captureSeconds)
+            VStack(spacing: 7) {
+                Text(elapsed < Double(seconds) ? "保持稳定  \(seconds - Int(elapsed)) 秒" : "正在合成")
+                    .font(.system(size: 13, weight: .medium)).monospacedDigit()
+                ProgressView(value: min(1, elapsed / Double(seconds))).tint(.lumaAccent)
+            }
+            .padding(.horizontal, 22).frame(width: 210, height: 48)
+            .background(.black.opacity(0.62), in: Capsule())
+        }
+        .allowsHitTesting(false)
     }
 
     private var modeSelector: some View {
-        HStack(spacing: 34) {
+        HStack(spacing: 0) {
             ForEach(CaptureMode.allCases) { mode in
                 Button { model.changeMode(mode) } label: {
-                    VStack(spacing: 6) {
-                        Text(mode.title).font(.system(size: 13, weight: .medium)).tracking(3)
-                        Circle().fill(model.mode == mode ? Color.lumaAccent : .clear).frame(width: 4, height: 4)
-                    }.frame(minWidth: 44, minHeight: 38)
+                    Text(mode.title).font(.system(size: 14, weight: .semibold)).tracking(1.2)
+                        .foregroundStyle(model.mode == mode ? Color.lumaAccent : .white.opacity(0.84))
+                        .frame(width: 76, height: 36)
+                        .background(model.mode == mode ? .white.opacity(0.13) : .clear, in: Capsule())
+                        .frame(height: 44)
                 }
-                .foregroundStyle(model.mode == mode ? Color.lumaAccent : .white.opacity(0.45))
                 .disabled(model.controlsLocked || !model.isRunning)
                 .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
             }
         }
+        .padding(.horizontal, 4)
+        .background(.black.opacity(0.36), in: Capsule())
     }
 
     private var captureControls: some View {
         HStack {
             Button { showGallery = true } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 15).fill(.white.opacity(0.07))
                     if let item = model.items.first {
-                        MediaThumbnail(item: item).clipShape(RoundedRectangle(cornerRadius: 15))
-                    } else { Image(systemName: "photo.on.rectangle.angled").font(.system(size: 20)).foregroundStyle(.white.opacity(0.6)) }
-                }.frame(width: 50, height: 50)
-                    .overlay { RoundedRectangle(cornerRadius: 15).stroke(.white.opacity(0.16), lineWidth: 1) }
-            }.disabled(model.isCapturing || model.isRecording || model.isRecordingTransition)
-                .accessibilityLabel("查看拍摄作品")
+                        MediaThumbnail(item: item)
+                    } else {
+                        Image(systemName: "photo.on.rectangle.angled").font(.system(size: 21))
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .background(.black.opacity(0.48))
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.48), lineWidth: 1) }
+            }
+            .accessibilityLabel("查看作品")
+            .disabled(model.controlsLocked)
             Spacer()
             Button { model.shutter() } label: {
                 ZStack {
-                    Circle().stroke(model.mode == .video ? .white.opacity(0.6) : Color.lumaAccent, lineWidth: 2)
-                    if model.stackStarted != nil {
-                        Image(systemName: "xmark").foregroundStyle(Color.lumaAccent)
+                    Circle().strokeBorder(.white, lineWidth: 3)
+                    if model.stackStarted != nil || model.countdown != nil {
+                        Image(systemName: "xmark").font(.title2.weight(.medium)).foregroundStyle(Color.lumaAccent)
                     } else if model.isCapturing || model.isRecordingTransition {
                         ProgressView().tint(.white)
                     } else if model.isRecording {
-                        RoundedRectangle(cornerRadius: 5).fill(.red).frame(width: 28, height: 28)
+                        RoundedRectangle(cornerRadius: 6).fill(.red).frame(width: 30, height: 30)
+                    } else if model.mode == .video {
+                        Circle().fill(.red).padding(8)
                     } else {
-                        if model.mode == .video {
-                            Circle().fill(.red).padding(7)
-                        } else {
-                            Circle().fill(LinearGradient(colors: [Color(red: 1, green: 0.93, blue: 0.75), Color.lumaAccent, Color(red: 0.61, green: 0.45, blue: 0.24)], startPoint: .topLeading, endPoint: .bottomTrailing)).padding(7)
-                        }
+                        Circle().fill(LinearGradient(colors: [Color(red: 1, green: 0.95, blue: 0.83),
+                            .lumaAccent, Color(red: 0.75, green: 0.56, blue: 0.30)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing)).padding(8)
                     }
-                }.frame(width: 76, height: 76)
+                }
+                .frame(width: 82, height: 82)
+                .background(.black.opacity(0.24), in: Circle())
             }
             .buttonStyle(.plain)
             .disabled(!model.canCapture && model.countdown == nil && model.stackStarted == nil)
-            .opacity(model.isRunning ? 1 : 0.4)
-            .accessibilityLabel(model.stackStarted != nil ? "取消长曝光" : model.countdown != nil ? "取消定时拍摄" : model.mode == .photo ? "拍照" : model.isRecording ? "停止录像" : "开始录像")
+            .accessibilityLabel(shutterLabel)
             Spacer()
             Button { model.flipCamera() } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera")
-                    .font(.system(size: 23, weight: .light)).frame(width: 50, height: 50)
-                    .glassEffect(.regular.interactive(), in: Circle())
-            }.disabled(model.controlsLocked || !model.isRunning).accessibilityLabel("切换前后摄像头")
-        }.foregroundStyle(.white)
+                    .font(.system(size: 24, weight: .medium)).frame(width: 52, height: 52)
+                    .background(.black.opacity(0.48), in: Circle())
+            }
+            .disabled(model.controlsLocked || !model.isRunning).accessibilityLabel("切换前后摄像头")
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private var shutterLabel: String {
+        if model.stackStarted != nil { return "取消夜景拍摄" }
+        if model.countdown != nil { return "取消定时拍摄" }
+        if model.mode == .photo { return "拍照" }
+        return model.isRecording ? "停止录像" : "开始录像"
+    }
+
+    @ViewBuilder private var captureStatus: some View {
+        if let count = model.countdown {
+            Text("\(count)").font(.system(size: 88, weight: .light, design: .rounded))
+                .shadow(radius: 15).allowsHitTesting(false)
+        } else if model.isPreparing || model.isSwitching {
+            ProgressView().tint(.white).padding(18).background(.black.opacity(0.5), in: Circle())
+                .allowsHitTesting(false)
+        } else if let toast = model.toast {
+            VStack {
+                Text(toast)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+                    .background(.black.opacity(0.68), in: Capsule())
+                    .padding(.top, 100)
+                Spacer()
+            }.allowsHitTesting(false)
+        }
+    }
+
+    private func errorOverlay(_ message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "camera.fill").font(.largeTitle)
+            Text(message).multilineTextAlignment(.center)
+            Button(model.cameraDenied ? "前往系统设置" : "重新连接") {
+                if model.cameraDenied, let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                else { Task { await model.activate() } }
+            }.buttonStyle(.borderedProminent).tint(.lumaAccent).foregroundStyle(.black)
+        }
+        .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.black.opacity(0.84).ignoresSafeArea())
+    }
+}
+
+private extension View {
+    func statusPill() -> some View {
+        padding(.horizontal, 10).frame(height: 30).background(.black.opacity(0.53), in: Capsule())
     }
 }
 
@@ -301,10 +291,12 @@ private struct GridOverlay: View {
                 for fraction in [CGFloat(1) / 3, CGFloat(2) / 3] {
                     let x = proxy.size.width * fraction
                     let y = proxy.size.height * fraction
-                    path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: proxy.size.height))
-                    path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: proxy.size.width, y: y))
+                    path.move(to: CGPoint(x: x, y: 0))
+                    path.addLine(to: CGPoint(x: x, y: proxy.size.height))
+                    path.move(to: CGPoint(x: 0, y: y))
+                    path.addLine(to: CGPoint(x: proxy.size.width, y: y))
                 }
-            }.stroke(.white.opacity(0.24), lineWidth: 0.5)
+            }.stroke(.white.opacity(0.3), lineWidth: 0.5)
         }
     }
 }

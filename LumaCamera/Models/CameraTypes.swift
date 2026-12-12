@@ -69,7 +69,8 @@ struct CameraCapabilities: Sendable {
     var maxShutter: Double = 1.0 / 3
     var minEV: Double = -3
     var maxEV: Double = 3
-    var maxZoom: Double = 1
+    var zoomScale = ZoomScale()
+    var currentZoom = 1.0
     var formatLabel = "拍摄规格"
     var videoOptions: [VideoSpec] = []
     var videoSpec = VideoSpec(height: 1080, fps: 30)
@@ -86,6 +87,8 @@ struct CameraMetering: Sendable {
     var shutter: Double = 1.0 / 125
     var kelvin: Double = 5200
     var zoom: Double = 1
+    var nightSeconds = 0
+    var ramping = false
 }
 
 enum CameraMath {

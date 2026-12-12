@@ -3,9 +3,16 @@ import Foundation
 import ImageIO
 import Vision
 
-/// Queue-confined. Only an anchor and the running composite are kept at capture resolution.
-final class ExposureStack {
-    let deadline: TimeInterval
+/// Mutated only by the night processing queue. The session queue tracks identity for cancellation.
+final class ExposureStack: @unchecked Sendable {
+    private let started: TimeInterval
+    private let seconds: Int
+    private let encoding: PhotoEncoding
+    private let longEdge: Int
+    private let supported: Bool
+    private let shadowLift: Double
+    private var rejectedInARow = 0
+    private var unstableSince: TimeInterval?
     private(set) var accepted = 0
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -14,13 +21,32 @@ final class ExposureStack {
     private var composite: CGImage?
     private var anchorSharpness = 0.0
 
-    init(seconds: Int) {
-        deadline = ProcessInfo.processInfo.systemUptime + Double(seconds)
+    init(seconds: Int, encoding: PhotoEncoding = .jpeg, longEdge: Int = 3072,
+         supported: Bool = false, ev: Double = 3) {
+        started = ProcessInfo.processInfo.systemUptime
+        self.seconds = min(30, max(1, seconds))
+        self.encoding = encoding
+        self.longEdge = longEdge
+        self.supported = supported
+        shadowLift = CameraMath.clamp((4 - ev) * 0.12, lower: 0.08, upper: 0.65)
+    }
+
+    func shouldFinish(stability: CameraStability, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        if now - started >= Double(seconds) { return true }
+        if accepted > 0 && rejectedInARow >= 3 { return true }
+        if stability == .moving || (supported && stability == .handheld) {
+            if unstableSince == nil { unstableSince = now }
+            if let first = unstableSince, now - first > 0.55, accepted > 0 { return true }
+        } else {
+            unstableSince = nil
+        }
+        return false
     }
 
     func add(_ data: Data) {
+        rejectedInARow += 1
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let frame = thumbnail(source, limit: 3072),
+              let frame = thumbnail(source, limit: longEdge),
               let small = thumbnail(source, limit: 768) else { return }
         let sharpness = edgeEnergy(small)
         guard let anchor, let guide, let composite else {
@@ -74,16 +100,25 @@ final class ExposureStack {
         if let image = context.createCGImage(mean, from: base.extent, format: .RGBAh,
                                               colorSpace: colorSpace, deferred: false) {
             self.composite = image
+            rejectedInARow = 0
             accepted += 1
         }
     }
 
     func finish() throws -> CapturedPhoto {
-        guard let composite,
-              let data = context.jpegRepresentation(of: CIImage(cgImage: composite), colorSpace: colorSpace,
-                    options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]) else {
-            throw CaptureFailure.noPhotoData
+        guard let composite else { throw CaptureFailure.noPhotoData }
+        let image = CIImage(cgImage: composite)
+        let lifted = image.applyingFilter("CIHighlightShadowAdjust", parameters: [
+            "inputShadowAmount": shadowLift, "inputHighlightAmount": 1.0
+        ]).cropped(to: image.extent)
+        let options = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]
+        if encoding == .heif {
+            guard let data = context.heifRepresentation(of: lifted, format: .RGBA8, colorSpace: colorSpace,
+                                                        options: options) else { throw CaptureFailure.noPhotoData }
+            return CapturedPhoto(data: data, fileExtension: "heic")
         }
+        guard let data = context.jpegRepresentation(of: lifted, colorSpace: colorSpace, options: options)
+        else { throw CaptureFailure.noPhotoData }
         return CapturedPhoto(data: data, fileExtension: "jpg")
     }
 
@@ -104,6 +139,7 @@ final class ExposureStack {
         anchor = frame
         self.guide = guide
         composite = frame
+        rejectedInARow = 0
         accepted = 1
         anchorSharpness = sharpness
     }

@@ -6,7 +6,7 @@ enum CameraEvent: @unchecked Sendable {
     case device(AVCaptureDevice, CameraCapabilities)
     case metering(CameraMetering)
     case photo(Result<CapturedPhoto, Error>)
-    case stackProgress(Int)
+    case nightStarted(Date, Int)
     case stackCancelled
     case recordingStarted(Date)
     case movie(Result<URL, Error>)
@@ -41,7 +41,11 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     private var selectedSize: PhotoSize?
     private var stack: ExposureStack?
     private var previousAutoExposureLimit: CMTime?
-    private var previousCustomExposure: (duration: CMTime, iso: Float)?
+    private let motion = MotionMonitor()
+    private var nightMeter = NightMeter()
+    private let processing = DispatchQueue(label: "camera.luma.night", qos: .userInitiated)
+    private let zoomLock = NSLock()
+    private var nextZoom: (value: Double, deviceID: String, ramp: Bool)?
     private var stabilize = true
     private var mirrorSelfies = false
     private var audioAllowed = false
@@ -64,6 +68,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             do {
                 if !configured { try configure() }
                 if !session.isRunning { session.startRunning() }
+                if mode == .photo { motion.start() }
                 event(.running(session.isRunning))
                 publishCapabilities()
             } catch { event(.configurationFailed(error.localizedDescription)) }
@@ -73,6 +78,8 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     func suspend() {
         queue.async { [self] in
             wantsActive = false
+            motion.stop()
+            nightMeter = NightMeter()
             cancelStackIfNeeded()
             if recordingBusy {
                 stopRequested = true
@@ -90,8 +97,10 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             self.audioAllowed = audioAllowed
             self.stabilize = stabilize
             do {
+                let previous = videoInput.map { displayedZoom($0.device) } ?? 1
                 try configureMode(nextMode)
-                resetDeviceControls()
+                resetDeviceControls(zoom: previous)
+                if mode == .photo, wantsActive { motion.start() } else { motion.stop() }
                 publishCapabilities()
             } catch { event(.configurationFailed(error.localizedDescription)) }
         }
@@ -114,7 +123,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             let next: AVCaptureDevice?
             if current.position == .front {
                 next = rearDeviceID.flatMap { id in devices().first { $0.uniqueID == id } }
-                    ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                    ?? preferredRearCamera()
             } else {
                 rearDeviceID = current.uniqueID
                 next = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
@@ -127,16 +136,17 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     private func replaceDevice(id: String) {
         queue.async { [self] in
             guard !recordingBusy, photoProcessors.isEmpty,
-                  let device = devices().first(where: { $0.uniqueID == id }) else { return }
+                  let device = devices().first(where: { $0.uniqueID == id }) else { publishCapabilities(); return }
             switchDevice(to: device)
         }
     }
 
     private func switchDevice(to device: AVCaptureDevice) {
-        guard let old = videoInput, old.device.uniqueID != device.uniqueID else { return }
+        guard let old = videoInput, old.device.uniqueID != device.uniqueID else { publishCapabilities(); return }
         do {
             let input = try AVCaptureDeviceInput(device: device)
             session.beginConfiguration()
+            if mode == .video, session.canSetSessionPreset(.high) { session.sessionPreset = .high }
             session.removeInput(old)
             if session.canAddInput(input) {
                 session.addInput(input)
@@ -163,12 +173,47 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    func setZoom(_ value: Double) {
-        withDevice { [self] device in
-            guard mode != .photo || !nativeBayer(encoding) else { return }
-            let upper = Double(device.maxAvailableVideoZoomFactor)
-            device.videoZoomFactor = CGFloat(CameraMath.clamp(value, lower: 1, upper: upper))
+    // Keep at most one pending value while camera configuration or a lens handoff is busy.
+    func setZoom(_ value: Double, deviceID: String, ramp: Bool) {
+        let needsDispatch = zoomLock.withLock {
+            let empty = nextZoom == nil
+            nextZoom = (value, deviceID, ramp)
+            return empty
         }
+        guard needsDispatch else { return }
+        queue.async { [self] in
+            let request = zoomLock.withLock {
+                defer { nextZoom = nil }
+                return nextZoom
+            }
+            guard let request, let device = videoInput?.device, request.deviceID == device.uniqueID,
+                  session.isRunning, stack == nil, photoProcessors.isEmpty,
+                  mode != .photo || !nativeBayer(encoding) else { return }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                let target = zoomFactor(for: request.value, device: device)
+                if request.ramp {
+                    let distance = abs(log2(Double(target / device.videoZoomFactor)))
+                    let rate = Float(max(3, min(12, distance / 0.28)))
+                    device.ramp(toVideoZoomFactor: target, withRate: rate)
+                } else {
+                    if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
+                    device.videoZoomFactor = target
+                }
+            } catch { event(.controlFailed(error.localizedDescription)) }
+        }
+    }
+
+    private func zoomFactor(for value: Double, device: AVCaptureDevice) -> CGFloat {
+        let unit = Double(device.displayVideoZoomFactorMultiplier)
+        let factor = value / (unit > 0 ? unit : 1)
+        return CGFloat(CameraMath.clamp(factor, lower: Double(device.minAvailableVideoZoomFactor),
+                                       upper: Double(device.maxAvailableVideoZoomFactor)))
+    }
+
+    private func displayedZoom(_ device: AVCaptureDevice) -> Double {
+        Double(device.videoZoomFactor * device.displayVideoZoomFactorMultiplier)
     }
 
     func focus(at point: CGPoint, locked: Bool) {
@@ -261,7 +306,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    func takePhoto(flash: FlashChoice, seconds: Int) {
+    func takePhoto(flash: FlashChoice) {
         queue.async { [self] in
             guard session.isRunning, mode == .photo, !recordingBusy else {
                 event(.photo(.failure(CaptureFailure.notRunning))); return
@@ -270,27 +315,40 @@ final class CameraEngine: NSObject, @unchecked Sendable {
                 event(.photo(.failure(CaptureFailure.busy))); return
             }
             configureConnections()
-            if seconds > 0 {
-                stack = ExposureStack(seconds: min(30, seconds))
-                if let device = videoInput?.device,
-                   (try? device.lockForConfiguration()) != nil {
-                    let limits = shutterLimits(device)
-                    let cap = CameraMath.clamp(1.0 / 30, lower: limits.lowerBound, upper: limits.upperBound)
-                    let duration = CMTime(seconds: cap, preferredTimescale: 1_000_000_000)
-                    if device.exposureMode == .continuousAutoExposure {
+            if let device = videoInput?.device {
+                if device.isRampingVideoZoom { stopZoomRamp(device) }
+                let seconds = nightDuration(device, flash: flash)
+                if seconds > 0 {
+                    let size = selectedSize.map { Int(max($0.width, $0.height)) } ?? 3072
+                    let supported = motion.stability == .supported
+                    stack = ExposureStack(seconds: seconds, encoding: encoding, longEdge: min(3072, size),
+                                          supported: supported, ev: nightMeter.ev ?? 3)
+                    event(.nightStarted(Date(), seconds))
+                    if device.exposureMode == .continuousAutoExposure, (try? device.lockForConfiguration()) != nil {
+                        let limits = shutterLimits(device)
+                        let cap = CameraMath.clamp(supported ? 1.0 / 6 : 1.0 / 30,
+                                                   lower: limits.lowerBound, upper: limits.upperBound)
                         previousAutoExposureLimit = device.activeMaxExposureDuration
-                        device.activeMaxExposureDuration = duration
-                    } else if device.exposureMode == .custom, device.exposureDuration.seconds > cap {
-                        previousCustomExposure = (device.exposureDuration, device.iso)
-                        let compensated = Double(device.iso) * device.exposureDuration.seconds / cap
-                        let iso = CameraMath.clamp(compensated, lower: Double(device.activeFormat.minISO), upper: Double(device.activeFormat.maxISO))
-                        device.setExposureModeCustom(duration: duration, iso: Float(iso), completionHandler: nil)
+                        device.activeMaxExposureDuration = CMTime(seconds: cap, preferredTimescale: 1_000_000_000)
+                        device.unlockForConfiguration()
                     }
-                    device.unlockForConfiguration()
                 }
             }
             captureFrame(flash: flash, series: stack)
         }
+    }
+
+    private func stopZoomRamp(_ device: AVCaptureDevice) {
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        device.cancelVideoZoomRamp()
+        device.unlockForConfiguration()
+    }
+
+    private func nightDuration(_ device: AVCaptureDevice, flash: FlashChoice) -> Int {
+        guard NightMeter.permitsStack(mode: mode, encoding: encoding, flash: flash,
+                                     manual: device.exposureMode == .custom, canFlash: device.hasFlash),
+              !device.isRampingVideoZoom, stack == nil else { return 0 }
+        return nightMeter.duration(stability: motion.stability, zoom: displayedZoom(device))
     }
 
     private func captureFrame(flash: FlashChoice, series: ExposureStack?) {
@@ -302,7 +360,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             settings.photoQualityPrioritization = AVCapturePhotoOutput.isAppleProRAWPixelFormat(rawPixel) ? .balanced : .speed
         } else {
             settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: type == .heif ? AVVideoCodecType.hevc : .jpeg])
-            settings.photoQualityPrioritization = series == nil ? .quality : .speed
+            settings.photoQualityPrioritization = series == nil ? .quality : .balanced
         }
         let desiredSize = series == nil ? selectedSize : photoSizes.first
         let sensorSize = desiredSize.flatMap { selected in photoSizes.first { $0.area >= selected.area } }
@@ -330,20 +388,37 @@ final class CameraEngine: NSObject, @unchecked Sendable {
                     self.event(.stackCancelled)
                     return
                 }
-                if case .success(let frame) = result {
-                    autoreleasepool { series.add(frame.data) }
-                    self.event(.stackProgress(series.accepted))
-                }
-                if ProcessInfo.processInfo.systemUptime >= series.deadline || (try? result.get()) == nil {
-                    self.clearStack()
-                    self.event(.photo(Result { try series.finish() }))
-                } else {
-                    self.captureFrame(flash: .off, series: series)
-                }
+                self.processNightFrame(result, series: series)
             }
         }
         photoProcessors[id] = processor
         photoOutput.capturePhoto(with: settings, delegate: processor)
+    }
+
+    private func processNightFrame(_ result: Result<CapturedPhoto, Error>, series: ExposureStack) {
+        processing.async { [self] in
+            let failed: Bool
+            switch result {
+            case .success(let frame):
+                autoreleasepool { series.add(frame.data) }
+                failed = false
+            case .failure:
+                failed = true
+            }
+            let finish = failed || series.shouldFinish(stability: motion.stability)
+            let photo: Result<CapturedPhoto, Error>? = finish ? Result { try series.finish() } : nil
+            queue.async { [self] in
+                guard stack === series else { return }
+                if let photo {
+                    clearStack()
+                    event(.photo(photo))
+                } else if session.isRunning, wantsActive {
+                    captureFrame(flash: .off, series: series)
+                } else {
+                    cancelStackIfNeeded()
+                }
+            }
+        }
     }
 
     private func clearStack() {
@@ -353,12 +428,6 @@ final class CameraEngine: NSObject, @unchecked Sendable {
             device.activeMaxExposureDuration = limit
             device.unlockForConfiguration()
         }
-        if let previous = previousCustomExposure, let device = videoInput?.device,
-           (try? device.lockForConfiguration()) != nil {
-            device.setExposureModeCustom(duration: previous.duration, iso: previous.iso, completionHandler: nil)
-            device.unlockForConfiguration()
-        }
-        previousCustomExposure = nil
         previousAutoExposureLimit = nil
         configureConnections()
     }
@@ -385,6 +454,9 @@ final class CameraEngine: NSObject, @unchecked Sendable {
                 event(.movie(.failure(CaptureFailure.cannotConfigure)))
                 return
             }
+            if let device = videoInput?.device, device.primaryConstituentDeviceSwitchingBehavior != .unsupported {
+                movieOutput.isPrimaryConstituentDeviceSwitchingBehaviorForRecordingEnabled = false
+            }
             movieOutput.setOutputSettings([AVVideoCodecKey: codec], for: connection)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
             movieOutput.startRecording(to: url, recordingDelegate: self)
@@ -400,8 +472,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     }
 
     private func configure() throws {
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-                ?? AVCaptureDevice.default(for: .video) else { throw CaptureFailure.noCamera }
+        guard let device = preferredRearCamera() ?? AVCaptureDevice.default(for: .video) else { throw CaptureFailure.noCamera }
         let input = try AVCaptureDeviceInput(device: device)
         session.beginConfiguration()
         guard session.canAddInput(input), session.canAddOutput(photoOutput) else {
@@ -481,12 +552,18 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         }
     }
 
-    private func resetDeviceControls() {
+    private func resetDeviceControls(zoom: Double = 1) {
+        nightMeter = NightMeter()
         guard let device = videoInput?.device else { return }
         do {
             try device.lockForConfiguration()
             defer { device.unlockForConfiguration() }
-            device.videoZoomFactor = 1
+            if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
+            if device.primaryConstituentDeviceSwitchingBehavior != .unsupported {
+                device.setPrimaryConstituentDeviceSwitchingBehavior(.auto, restrictedSwitchingBehaviorConditions: [])
+            }
+            let bayer = mode == .photo && nativeBayer(encoding)
+            device.videoZoomFactor = bayer ? 1 : zoomFactor(for: zoom, device: device)
             if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
             if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
             if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { device.whiteBalanceMode = .continuousAutoWhiteBalance }
@@ -494,8 +571,21 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         } catch { event(.controlFailed(error.localizedDescription)) }
     }
 
+    private func preferredRearCamera() -> AVCaptureDevice? {
+        for type: AVCaptureDevice.DeviceType in [.builtInTripleCamera, .builtInDualWideCamera,
+                                                .builtInDualCamera, .builtInWideAngleCamera] {
+            if let camera = AVCaptureDevice.default(type, for: .video, position: .back) { return camera }
+        }
+        return nil
+    }
+
     private func devices() -> [AVCaptureDevice] {
-        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera], mediaType: .video, position: .unspecified).devices
+        var cameras = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera,
+            .builtInTelephotoCamera], mediaType: .video, position: .unspecified).devices
+        if let automatic = preferredRearCamera(), automatic.isVirtualDevice {
+            cameras.insert(automatic, at: 0)
+        }
+        return cameras
     }
 
     private func shutterLimits(_ device: AVCaptureDevice) -> ClosedRange<Double> {
@@ -510,7 +600,7 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         result.deviceID = device.uniqueID
         let ordered = devices().filter { $0.position == device.position }.sorted { $0.activeFormat.videoFieldOfView > $1.activeFormat.videoFieldOfView }
         result.lenses = ordered.map {
-            let title = $0.position == .front ? "前置" : $0.deviceType == .builtInUltraWideCamera ? "超广角" : $0.deviceType == .builtInTelephotoCamera ? "长焦" : "主摄"
+            let title = $0.isVirtualDevice ? "自动切换" : $0.position == .front ? "前置" : $0.deviceType == .builtInUltraWideCamera ? "超广角" : $0.deviceType == .builtInTelephotoCamera ? "长焦" : "主摄"
             return LensOption(id: $0.uniqueID, title: title, isFront: $0.position == .front)
         }
         result.isFront = device.position == .front
@@ -524,7 +614,12 @@ final class CameraEngine: NSObject, @unchecked Sendable {
         result.maxShutter = limits.upperBound
         result.minEV = max(-3, Double(device.minExposureTargetBias))
         result.maxEV = min(3, Double(device.maxExposureTargetBias))
-        result.maxZoom = mode == .photo && nativeBayer(encoding) ? 1 : Double(device.maxAvailableVideoZoomFactor)
+        let fixed = mode == .photo && nativeBayer(encoding)
+        result.zoomScale = ZoomScale(minimumFactor: Double(device.minAvailableVideoZoomFactor),
+                                     maximumFactor: fixed ? 1 : Double(device.maxAvailableVideoZoomFactor),
+                                     multiplier: Double(device.displayVideoZoomFactorMultiplier),
+                                     switchFactors: device.virtualDeviceSwitchOverVideoZoomFactors.map { $0.doubleValue })
+        result.currentZoom = displayedZoom(device)
         result.hasAudio = audioInput != nil
         let connection = movieOutput.connection(with: .video)
         result.canStabilizeVideo = connection?.isVideoStabilizationSupported == true && device.activeFormat.isVideoStabilizationModeSupported(.standard)
@@ -551,7 +646,16 @@ final class CameraEngine: NSObject, @unchecked Sendable {
     private func publishMetering() {
         guard session.isRunning, let device = videoInput?.device else { return }
         let values = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains)
-        event(.metering(CameraMetering(iso: Double(device.iso), shutter: CMTimeGetSeconds(device.exposureDuration), kelvin: Double(values.temperature), zoom: Double(device.videoZoomFactor))))
+        let iso = Double(device.iso)
+        let shutter = CMTimeGetSeconds(device.exposureDuration)
+        if mode == .photo, stack == nil, !device.isRampingVideoZoom {
+            let camera = device.activePrimaryConstituent ?? device
+            nightMeter.update(iso: iso, shutter: shutter, aperture: Double(camera.lensAperture),
+                              offset: Double(device.exposureTargetOffset), bias: Double(device.exposureTargetBias))
+        }
+        event(.metering(CameraMetering(iso: iso, shutter: shutter, kelvin: Double(values.temperature),
+                                       zoom: displayedZoom(device), nightSeconds: nightDuration(device, flash: .off),
+                                       ramping: device.isRampingVideoZoom)))
     }
 
     private func observeSession() {

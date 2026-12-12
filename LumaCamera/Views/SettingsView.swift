@@ -10,6 +10,8 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("拍摄") {
+                    Text("全屏取景会裁切预览边缘，保存时保留原画幅。按住倍率左右滑动可连续变焦。")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Toggle("九宫格参考线", isOn: $model.gridEnabled)
                     Toggle("镜像保存前置照片与视频", isOn: $model.mirrorSelfies)
                     Button("恢复自动曝光、白平衡与对焦") { model.resetControls() }
@@ -29,6 +31,11 @@ struct SettingsView: View {
                     Text("每次拍摄都会先在 App 内保存原文件。即使拒绝照片权限，也可以在作品中查看和分享。卸载 App 会删除尚未导出的作品。")
                         .font(.footnote).foregroundStyle(.secondary)
                 } header: { Text("保存") }
+                Section("自动夜景") {
+                    Text("在照片模式下保持自动曝光，关闭闪光灯，选用 JPEG 或 HEIF。出现月亮时，按快门即可。手机会根据光线和晃动自动选择时长，极暗且放稳时最长 30 秒。")
+                    Text("多帧合成保留所选格式，最长边 3072 像素。RAW 与手动曝光使用单次拍摄。")
+                    Text("拍照时在本机临时检测晃动，切换到录像或退出相机时停止。")
+                }.font(.footnote).foregroundStyle(.secondary)
                 Section("权限") {
                     Button("打开系统权限设置") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -41,7 +48,7 @@ struct SettingsView: View {
                     LabeledContent("开发者", value: AppIdentity.developer)
                     LabeledContent("版本", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                     LabeledContent("系统要求", value: "iOS 26.0 及以上")
-                    Text("拍摄界面保持竖屏，保存方向根据持机姿态调整。长曝光以多张短曝光对齐合成 JPEG，最长边 3072 像素。")
+                    Text("拍摄界面保持竖屏，保存方向根据持机姿态调整。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

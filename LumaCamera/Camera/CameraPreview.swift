@@ -5,10 +5,9 @@ import UIKit
 struct CameraPreview: UIViewRepresentable {
     let engine: CameraEngine
     let device: AVCaptureDevice?
-    let zoom: Double
+    let zoom: ZoomDriver
     let enabled: Bool
     let focus: (CGPoint, Bool) -> Void
-    let setZoom: (Double) -> Void
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
@@ -19,9 +18,8 @@ struct CameraPreview: UIViewRepresentable {
 
     func updateUIView(_ view: PreviewView, context: Context) {
         view.focus = focus
-        view.setZoom = setZoom
+        view.zoom = zoom
         view.rotationChanged = { angle, deviceID in engine.updateCaptureRotation(angle, deviceID: deviceID) }
-        view.currentZoom = zoom
         view.isUserInteractionEnabled = enabled
         view.use(device: device)
     }
@@ -34,9 +32,8 @@ final class PreviewView: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     var focus: ((CGPoint, Bool) -> Void)?
-    var setZoom: ((Double) -> Void)?
+    weak var zoom: ZoomDriver?
     var rotationChanged: ((CGFloat, String) -> Void)?
-    var currentZoom: Double = 1
     private var pinchStart: Double = 1
     private var deviceID: String?
     private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
@@ -122,7 +119,8 @@ final class PreviewView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + (locked ? 2.5 : 1), execute: work)
     }
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
-        if gesture.state == .began { pinchStart = currentZoom }
-        if gesture.state == .began || gesture.state == .changed { setZoom?(pinchStart * Double(gesture.scale)) }
+        guard let zoom else { return }
+        if gesture.state == .began { pinchStart = zoom.value }
+        if gesture.state == .began || gesture.state == .changed { zoom.track(pinchStart * Double(gesture.scale)) }
     }
 }

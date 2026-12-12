@@ -47,12 +47,27 @@ final class CameraModel: ObservableObject {
     @Published var videoStabilization = UserDefaults.standard.object(forKey: "videoStabilization") as? Bool ?? true {
         didSet { UserDefaults.standard.set(videoStabilization, forKey: "videoStabilization") }
     }
-    @Published var longSeconds = 0
+    @Published private(set) var captureSeconds = 0
     @Published private(set) var stackStarted: Date?
-    @Published private(set) var stackFrames = 0
+    var nightSeconds: Int {
+        guard NightMeter.permitsStack(mode: mode, encoding: capabilities.encoding, flash: flash,
+                                     manual: manualExposure, canFlash: capabilities.hasFlash) else { return 0 }
+        return stackStarted == nil ? metering.nightSeconds : captureSeconds
+    }
+
+    var zoomEnabled: Bool {
+        isRunning && !isPreparing && !isCapturing && !isSwitching && !isRecordingTransition &&
+            countdown == nil && statusMessage == nil && capabilities.zoomScale.maximum > capabilities.zoomScale.minimum
+    }
+
+    lazy var zoom = ZoomDriver { [weak self] value, deviceID, ramp in
+        guard let self, self.zoomEnabled else { return }
+        self.engine.setZoom(value, deviceID: deviceID, ramp: ramp)
+    }
 
     func chooseVideo(_ spec: VideoSpec, codec: String? = nil) {
         guard !controlsLocked else { return }
+        zoom.stop()
         isSwitching = true
         clearManualState()
         engine.selectVideo(spec, codec: codec ?? capabilities.codec)
@@ -60,6 +75,7 @@ final class CameraModel: ObservableObject {
 
     func choosePhoto(_ encoding: PhotoEncoding, size: PhotoSize?) {
         guard !controlsLocked else { return }
+        zoom.stop()
         isSwitching = true
         engine.selectPhoto(encoding, size: size)
     }
@@ -111,6 +127,7 @@ final class CameraModel: ObservableObject {
 
     func suspend() {
         inForeground = false
+        zoom.stop()
         cancelCountdown()
         if isRecording || isRecordingTransition { beginBackgroundWork() }
         engine.suspend()
@@ -124,6 +141,7 @@ final class CameraModel: ObservableObject {
 
     func changeMode(_ next: CaptureMode) {
         guard next != mode, !controlsLocked, isRunning else { return }
+        zoom.stop()
         isSwitching = true
         Task {
             if next == .video {
@@ -144,6 +162,7 @@ final class CameraModel: ObservableObject {
 
     func selectLens(_ lens: LensOption) {
         guard !controlsLocked, isRunning, lens.id != capabilities.deviceID else { return }
+        zoom.stop()
         isSwitching = true
         clearManualState()
         engine.selectLens(id: lens.id)
@@ -151,6 +170,7 @@ final class CameraModel: ObservableObject {
 
     func flipCamera() {
         guard !controlsLocked, isRunning else { return }
+        zoom.stop()
         isSwitching = true
         clearManualState()
         engine.flipCamera()
@@ -160,6 +180,7 @@ final class CameraModel: ObservableObject {
         guard !controlsLocked else { return }
         engine.setPreferences(mirrorSelfies: mirrorSelfies, stabilize: videoStabilization)
         if mode == .video {
+            zoom.stop()
             isSwitching = true
             clearManualState()
             engine.changeMode(.video, audioAllowed: microphoneAllowed, stabilize: videoStabilization)
@@ -196,18 +217,15 @@ final class CameraModel: ObservableObject {
     }
 
     private func capturePhotoNow() {
+        zoom.stop()
         isCapturing = true
-        showCaptureFlash = true
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        Task { try? await Task.sleep(for: .milliseconds(100)); showCaptureFlash = false }
-        if longSeconds > 0 {
-            stackStarted = Date()
-            stackFrames = 0
+        if nightSeconds == 0 {
+            showCaptureFlash = true
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Task { try? await Task.sleep(for: .milliseconds(85)); showCaptureFlash = false }
         }
-        engine.takePhoto(flash: flash, seconds: longSeconds)
+        engine.takePhoto(flash: flash)
     }
-
-    func setZoom(_ zoom: Double) { engine.setZoom(zoom) }
 
     func focus(at point: CGPoint, locked: Bool) {
         guard isRunning, !isCapturing, countdown == nil else { return }
@@ -269,6 +287,7 @@ final class CameraModel: ObservableObject {
     }
 
     private func clearManualState() {
+        selectedControl = nil
         manualExposure = false
         manualWhiteBalance = false
         focusLocked = false
@@ -317,12 +336,17 @@ final class CameraModel: ObservableObject {
             isPreparing = false
             if !running, inForeground, statusMessage == nil { statusMessage = "相机暂未就绪，请重新连接。" }
         case .device(let device, let capabilities):
+            zoom.configure(deviceID: capabilities.deviceID, scale: capabilities.zoomScale, current: capabilities.currentZoom)
             self.capabilities = capabilities
             mode = capabilities.mode
             activeDevice = device
             isSwitching = false
-        case .metering(let values): metering = values
-        case .stackProgress(let frames): stackFrames = frames
+        case .metering(let values):
+            metering = values
+            if !values.ramping { zoom.synchronize(values.zoom) }
+        case .nightStarted(let start, let seconds):
+            captureSeconds = seconds
+            stackStarted = start
         case .stackCancelled:
             stackStarted = nil
             isCapturing = false
@@ -359,6 +383,7 @@ final class CameraModel: ObservableObject {
                 endBackgroundWork()
             }
         case .interrupted(let message):
+            zoom.stop()
             statusMessage = message
             cancelCountdown()
         case .configurationFailed(let message):

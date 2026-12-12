@@ -23,6 +23,13 @@ struct ProControlsView: View {
                     .accessibilityLabel("\(control.title)，\(value(for: control))")
                 }
             }
+            if (!model.capabilities.canUseManualExposure || !model.capabilities.canUseManualWhiteBalance),
+               let main = model.capabilities.lenses.first(where: { $0.title == "主摄" }),
+               main.id != model.capabilities.deviceID {
+                Button("切换至主摄以使用更多手动参数") { model.selectLens(main) }
+                    .font(.footnote).foregroundStyle(Color.lumaAccent)
+                    .disabled(model.controlsLocked)
+            }
             if let control = model.selectedControl {
                 VStack(spacing: 8) {
                     HStack {
